@@ -22,8 +22,9 @@ use crate::ai_gateway::templates::{
     provider_template_views, ProviderRetirementNotice, ProviderTemplateView,
 };
 use crate::ai_gateway::types_config::{
-    GatewayConfig, GatewayKey, GatewayUpstreamProvider, ModelMapping, ModelPrice, ProviderTemplate,
-    ProviderTemplateModel, ProviderTemplateState, TerminalSyncRecord, TransportStrategy, UpstreamProtocol,
+    ErrorStrategy, GatewayConfig, GatewayKey, GatewayUpstreamProvider, ModelMapping, ModelPrice,
+    ProviderTemplate, ProviderTemplateModel, ProviderTemplateState, QuotaStrategy, SyncStrategy,
+    TerminalSyncRecord, TransportStrategy, UpstreamProtocol,
 };
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -194,8 +195,10 @@ fn builtin_templates_declare_their_model_list_urls() {
             "commandcode-max",
             "opencode-go",
             "opencode-zen-free",
+            "qianfan-token-plan-openai",
+            "qianfan-token-plan-anthropic",
         ],
-        "the four CommandCode plan templates must precede the OpenCode templates in tier order"
+        "the four CommandCode plan templates must precede the OpenCode templates, followed by the two Qianfan templates, in tier order"
     );
 
     for (id, name) in [
@@ -257,6 +260,23 @@ fn builtin_templates_declare_their_model_list_urls() {
         TransportStrategy::OpencodeZenSidecar
     );
 
+    let qianfan_openai = templates
+        .iter()
+        .find(|template| template.id == "qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must exist");
+    let qianfan_anthropic = templates
+        .iter()
+        .find(|template| template.id == "qianfan-token-plan-anthropic")
+        .expect("the qianfan-token-plan-anthropic template must exist");
+    assert_eq!(
+        qianfan_openai.models_url.as_deref(),
+        Some("https://qianfan.baidubce.com/v2/tokenplan/personal/models")
+    );
+    assert_eq!(
+        qianfan_anthropic.models_url.as_deref(),
+        Some("https://qianfan.baidubce.com/v2/tokenplan/personal/models")
+    );
+
     let expected = [
         ("big-pickle", "zen-free-big-pickle"),
         ("beam-free", "zen-free-beam"),
@@ -312,6 +332,8 @@ fn builtin_templates_declare_their_model_list_urls() {
         "commandcode-max",
         "opencode-go",
         "opencode-zen-free",
+        "qianfan-token-plan-openai",
+        "qianfan-token-plan-anthropic",
     ] {
         assert_eq!(
             find_builtin_template(id)
@@ -329,7 +351,7 @@ fn builtin_templates_declare_their_model_list_urls() {
 fn provider_template_views_expose_the_builtin_snapshot() {
     let config = GatewayConfig::default();
     let views = provider_template_views(&config).expect("built-in templates must resolve");
-    assert_eq!(views.len(), 6, "all six built-in templates must be returned");
+    assert_eq!(views.len(), 8, "all eight built-in templates must be returned");
 
     let commandcode = views
         .iter()
@@ -4561,8 +4583,10 @@ fn builtin_catalog_ships_four_commandcode_plans_and_opencode_templates() {
             "commandcode-pro".to_string(),
             "opencode-go".to_string(),
             "opencode-zen-free".to_string(),
+            "qianfan-token-plan-anthropic".to_string(),
+            "qianfan-token-plan-openai".to_string(),
         ],
-        "the catalog must ship exactly the four CommandCode plan templates, OpenCode Go and OpenCode Zen Free"
+        "the catalog must ship exactly the four CommandCode plan templates, the two OpenCode templates and the two Qianfan TokenPlan templates"
     );
     assert!(
         !ids.iter().any(|id| id == "commandcode"),
@@ -6744,6 +6768,216 @@ async fn a_plan_template_with_a_custom_models_url_skips_the_client_catalog() {
         vec!["go-model", "max-model"],
         "a custom mirror must not be filtered by minimumPlan"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Qianfan TokenPlan personal templates (REQ built-in templates / additive strategies)
+// ---------------------------------------------------------------------------
+
+/// REQ: the two Qianfan TokenPlan personal templates ship as built-ins with
+/// their declared endpoints, strategies and the seeded chat-model inventory.
+#[test]
+fn qianfan_personal_templates_ship_the_seed_chat_models() {
+    let templates = builtin_templates().expect("built-in templates must parse");
+    let openai = templates
+        .iter()
+        .find(|template| template.id == "qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must exist");
+    let anthropic = templates
+        .iter()
+        .find(|template| template.id == "qianfan-token-plan-anthropic")
+        .expect("the qianfan-token-plan-anthropic template must exist");
+
+    assert_eq!(
+        openai.base_url,
+        "https://qianfan.baidubce.com/v2/tokenplan/personal"
+    );
+    assert_eq!(openai.protocol, UpstreamProtocol::ChatCompletions);
+    assert_eq!(openai.sync_strategy, SyncStrategy::QianfanTokenPlan);
+    assert_eq!(openai.quota_strategy, QuotaStrategy::NoQuota);
+    assert_eq!(openai.error_strategy, ErrorStrategy::QianfanTokenPlan);
+    assert_eq!(
+        openai.models_url.as_deref(),
+        Some("https://qianfan.baidubce.com/v2/tokenplan/personal/models")
+    );
+
+    assert_eq!(
+        anthropic.base_url,
+        "https://qianfan.baidubce.com/anthropic/tokenplan/personal/v1"
+    );
+    assert_eq!(anthropic.protocol, UpstreamProtocol::AnthropicMessages);
+    assert_eq!(anthropic.sync_strategy, SyncStrategy::QianfanTokenPlan);
+    assert_eq!(anthropic.quota_strategy, QuotaStrategy::NoQuota);
+    assert_eq!(anthropic.error_strategy, ErrorStrategy::QianfanTokenPlan);
+    assert_eq!(
+        anthropic.models_url.as_deref(),
+        Some("https://qianfan.baidubce.com/v2/tokenplan/personal/models")
+    );
+
+    let expected: &[(&str, &str, &str, u32, bool)] = &[
+        ("glm-5.1", "qianfan-tp-glm-5-1", "GLM-5.1", 333824, false),
+        ("glm-5.2", "qianfan-tp-glm-5-2", "GLM-5.2", 1179648, false),
+        ("glm-5.3", "qianfan-tp-glm-5-3", "GLM-5.3", 1179648, true),
+        (
+            "glm-5.3-flash",
+            "qianfan-tp-glm-5-3-flash",
+            "GLM-5.3-Flash",
+            1179648,
+            true,
+        ),
+        (
+            "deepseek-v4-pro",
+            "qianfan-tp-deepseek-v4-pro",
+            "DeepSeek-V4-Pro",
+            1441792,
+            true,
+        ),
+        (
+            "deepseek-v4-flash-0731",
+            "qianfan-tp-deepseek-v4-flash-0731",
+            "DeepSeek-V4-Flash-0731",
+            1441792,
+            false,
+        ),
+        (
+            "deepseek-v4-pro-0813",
+            "qianfan-tp-deepseek-v4-pro-0813",
+            "DeepSeek-V4-Pro-0813",
+            1441792,
+            false,
+        ),
+        (
+            "deepseek-v4.1-flash",
+            "qianfan-tp-deepseek-v4-1-flash",
+            "DeepSeek-V4.1-Flash",
+            1048576,
+            true,
+        ),
+        (
+            "deepseek-v4.1-flash-1017",
+            "qianfan-tp-deepseek-v4-1-flash-1017",
+            "DeepSeek-V4.1-Flash-1017",
+            1441792,
+            false,
+        ),
+        (
+            "ernie-5.5-flash-preview",
+            "qianfan-tp-ernie-5-5-flash-preview",
+            "ERNIE-5.5-Flash-Preview",
+            2097152,
+            false,
+        ),
+        (
+            "ernie-light-dt-1.0",
+            "qianfan-tp-ernie-light-dt-1-0",
+            "ERNIE-Light-DT-1.0",
+            1179648,
+            false,
+        ),
+    ];
+
+    for (label, template) in [("openai", openai), ("anthropic", anthropic)] {
+        assert_eq!(
+            template.models.len(),
+            11,
+            "{label} template must ship exactly the 11 seeded chat models"
+        );
+        for (upstream, local, display, context_window, enabled) in expected {
+            let model = template
+                .models
+                .iter()
+                .find(|model| model.upstream_model == *upstream)
+                .unwrap_or_else(|| panic!("{label} template must contain {upstream}"));
+            assert_eq!(
+                model.local_model.as_deref(),
+                Some(*local),
+                "{label} {upstream} local_model"
+            );
+            assert_eq!(
+                model.display_name.as_deref(),
+                Some(*display),
+                "{label} {upstream} display_name"
+            );
+            assert_eq!(
+                model.context_window,
+                Some(*context_window),
+                "{label} {upstream} context_window"
+            );
+            assert_eq!(model.enabled, *enabled, "{label} {upstream} enabled");
+        }
+        assert!(
+            template
+                .models
+                .iter()
+                .all(|model| model.upstream_model != "unlimited-ocr-2"),
+            "{label} template must not ship the unlimited-ocr-2 model"
+        );
+    }
+}
+
+/// REQ: Qianfan strategy values parse additively, missing values keep defaults,
+/// and unknown values fall back without breaking surrounding template fields.
+#[test]
+fn qianfan_strategy_values_are_tolerant_and_additive() {
+    let declared = parse_template_snapshot(
+        &json!([{
+            "id": "qf-declared",
+            "name": "QF Declared",
+            "base_url": "https://qianfan.example/v1",
+            "sync_strategy": "qianfan_token_plan",
+            "quota_strategy": "none",
+            "error_strategy": "qianfan_token_plan",
+            "models": []
+        }])
+        .to_string(),
+    )
+    .expect("declared qianfan strategy snapshot must parse");
+    assert_eq!(declared.len(), 1);
+    let template = &declared[0];
+    assert_eq!(template.id, "qf-declared");
+    assert_eq!(template.base_url, "https://qianfan.example/v1");
+    assert_eq!(template.sync_strategy, SyncStrategy::QianfanTokenPlan);
+    assert_eq!(template.quota_strategy, QuotaStrategy::NoQuota);
+    assert_eq!(template.error_strategy, ErrorStrategy::QianfanTokenPlan);
+
+    let missing = parse_template_snapshot(
+        &json!([{
+            "id": "qf-missing",
+            "name": "QF Missing",
+            "base_url": "https://qianfan.example/missing",
+            "models": []
+        }])
+        .to_string(),
+    )
+    .expect("snapshot missing strategy keys must parse");
+    assert_eq!(missing.len(), 1);
+    let template = &missing[0];
+    assert_eq!(template.id, "qf-missing");
+    assert_eq!(template.base_url, "https://qianfan.example/missing");
+    assert_eq!(template.sync_strategy, SyncStrategy::Generic);
+    assert_eq!(template.quota_strategy, QuotaStrategy::NoQuota);
+    assert_eq!(template.error_strategy, ErrorStrategy::Generic);
+
+    let unknown = parse_template_snapshot(
+        &json!([{
+            "id": "qf-unknown",
+            "name": "QF Unknown",
+            "base_url": "https://qianfan.example/unknown",
+            "sync_strategy": "future_sync",
+            "quota_strategy": "future_quota",
+            "error_strategy": "future_error",
+            "models": []
+        }])
+        .to_string(),
+    )
+    .expect("snapshot with unknown strategy strings must parse");
+    assert_eq!(unknown.len(), 1);
+    let template = &unknown[0];
+    assert_eq!(template.id, "qf-unknown");
+    assert_eq!(template.base_url, "https://qianfan.example/unknown");
+    assert_eq!(template.sync_strategy, SyncStrategy::Generic);
+    assert_eq!(template.quota_strategy, QuotaStrategy::NoQuota);
+    assert_eq!(template.error_strategy, ErrorStrategy::Generic);
 }
 
 
