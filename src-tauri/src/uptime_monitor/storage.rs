@@ -88,12 +88,7 @@ pub fn save_monitors(monitors: &[MonitorTarget]) -> Result<(), String> {
     let path = get_monitors_file_path()?;
     let json_bytes = serde_json::to_vec_pretty(monitors)
         .map_err(|e| format!("Failed to serialize monitors: {}", e))?;
-
-    let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, json_bytes)
-        .map_err(|e| format!("Failed to write tmp monitors file: {}", e))?;
-    fs::rename(&tmp_path, &path)
-        .map_err(|e| format!("Failed to rename monitors file: {}", e))?;
+    crate::atomic_write_bytes(&path, &json_bytes)?;
     Ok(())
 }
 

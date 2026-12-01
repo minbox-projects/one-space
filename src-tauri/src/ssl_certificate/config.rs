@@ -111,11 +111,6 @@ pub fn save_config(config: &SslConfig) -> Result<SslConfig, String> {
     let path = get_config_path()?;
     let json_bytes = serde_json::to_vec_pretty(&normalized)
         .map_err(|e| format!("Failed to serialize ssl config: {}", e))?;
-
-    let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, json_bytes)
-        .map_err(|e| format!("Failed to write tmp ssl config file: {}", e))?;
-    fs::rename(&tmp_path, &path)
-        .map_err(|e| format!("Failed to rename ssl config file: {}", e))?;
+    crate::atomic_write_bytes(&path, &json_bytes)?;
     Ok(normalized)
 }

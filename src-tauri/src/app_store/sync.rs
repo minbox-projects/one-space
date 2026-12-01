@@ -39,12 +39,7 @@ pub(in crate::app_store) fn placeholder_for(path: &Path) -> PathBuf {
 
 pub(in crate::app_store) fn atomic_copy(src: &Path, dst: &Path) -> Result<(), String> {
     let bytes = fs::read(src).map_err(|e| e.to_string())?;
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp = dst.with_extension("tmp");
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, dst).map_err(|e| e.to_string())
+    crate::atomic_write_bytes(dst, &bytes)
 }
 
 pub(in crate::app_store) fn sync_file_bidirectional(

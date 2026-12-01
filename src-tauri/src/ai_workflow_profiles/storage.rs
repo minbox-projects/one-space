@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
-use uuid::Uuid;
 
 use super::capabilities::enforce_declared_capabilities;
 use super::types::{
@@ -34,17 +33,7 @@ pub(super) fn resolve_home_dir(home_override: Option<&Path>) -> Result<PathBuf, 
 }
 
 pub(super) fn write_file_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create parent directory: {}", e))?;
-    }
-    let tmp_path = path.with_extension(format!("tmp.{}", Uuid::new_v4()));
-    fs::write(&tmp_path, content)
-        .map_err(|e| format!("Failed to write temporary file: {}", e))?;
-    fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("Failed to rename temporary file: {}", e)
-    })
+    crate::atomic_write_bytes(path, content)
 }
 
 fn get_active_profile_name(home: &Path) -> Option<String> {

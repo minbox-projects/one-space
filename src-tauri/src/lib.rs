@@ -55,6 +55,7 @@ pub(crate) use app_runtime::{
     get_hostname, get_ssh_hosts,
     open_path_with_system,
 };
+pub(crate) use atomic_file::write_bytes_atomic as atomic_write_bytes;
 pub(crate) use atomic_file::write_string_atomic as atomic_write_string;
 // Usage statistics, request logs and retention commands. Each one is also
 // registered in `app_runtime::run_app`'s `generate_handler!`.

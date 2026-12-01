@@ -510,12 +510,7 @@ pub(in crate::subagents) fn read_json_or_default<T: for<'de> Deserialize<'de> + 
 
 pub(in crate::subagents) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let raw = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("tmp");
-    crate::atomic_write_string(&tmp, &raw).map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
+    crate::atomic_write_bytes(path, raw.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub(in crate::subagents) fn merge_repository_record(

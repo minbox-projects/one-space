@@ -25,13 +25,6 @@ pub fn load_settings() -> CloudAgentSettings {
 
 pub fn save_settings(settings: &CloudAgentSettings) -> Result<(), String> {
     let path = settings_file_path()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-
     let json_bytes = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, json_bytes).map_err(|e| e.to_string())?;
-    fs::rename(&tmp_path, &path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::atomic_write_bytes(&path, json_bytes.as_bytes())
 }

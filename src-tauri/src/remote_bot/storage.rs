@@ -38,10 +38,6 @@ pub fn save_config(config: &RemoteBotConfig) -> Result<(), String> {
     let content = serde_json::to_string_pretty(config)
         .map_err(|e| format!("Failed to serialize remote bot config: {}", e))?;
 
-    let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, content)
-        .map_err(|e| format!("Failed to write tmp config: {}", e))?;
-    fs::rename(&tmp_path, &path)
-        .map_err(|e| format!("Failed to replace remote bot config: {}", e))?;
+    crate::atomic_write_bytes(&path, content.as_bytes())?;
     Ok(())
 }
