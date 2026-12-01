@@ -1212,11 +1212,35 @@ fn join_commandcode_client_capabilities_with_web_fallback(
 /// Build a template model-list client for the current global proxy generation.
 /// The policy stays the existing 15-second timeout with the default redirect
 /// handling; transport is resolved anew for every model-list operation.
-fn template_models_client() -> Result<reqwest::Client, String> {
+pub(in crate::ai_gateway) fn template_models_client() -> Result<reqwest::Client, String> {
     let builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
     crate::proxy::apply_current_proxy_to_builder(builder)?
         .build()
         .map_err(|error| format!("failed to prepare a model-list request: {error}"))
+}
+
+/// Fetch one template model-list URL through `client`, attaching an
+/// `Authorization: Bearer <token>` header only when a token is supplied. A
+/// non-2xx status, timeout and network error return an actionable error naming
+/// the URL and reason; the token never appears in an error.
+pub(in crate::ai_gateway) async fn fetch_template_models_url(
+    client: &reqwest::Client,
+    url: &str,
+    token: Option<&str>,
+) -> Result<String, String> {
+    let mut request = client.get(url);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {status}"));
+    }
+    response.text().await.map_err(|error| error.to_string())
 }
 
 /// Fetch a template's model list from its configured `models_url` through
@@ -1230,18 +1254,7 @@ pub(in crate::ai_gateway) async fn fetch_template_models(
     let client = template_models_client()?;
     fetch_template_models_with(template, move |url| {
         let client = client.clone();
-        async move {
-            let response = client
-                .get(&url)
-                .send()
-                .await
-                .map_err(|error| error.to_string())?;
-            let status = response.status();
-            if !status.is_success() {
-                return Err(format!("HTTP {status}"));
-            }
-            response.text().await.map_err(|error| error.to_string())
-        }
+        async move { fetch_template_models_url(&client, &url, None).await }
     })
     .await
 }

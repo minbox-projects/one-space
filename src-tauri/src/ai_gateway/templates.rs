@@ -31,7 +31,8 @@ pub(in crate::ai_gateway) use propagation::{
 pub use propagation::apply_template_sync_with;
 #[allow(unused_imports)]
 pub(in crate::ai_gateway) use source::{
-    fetch_qianfan_token_plan_models_with, fetch_template_models, fetch_template_models_with,
+    fetch_qianfan_token_plan_models_with, fetch_template_models, fetch_template_models_url,
+    fetch_template_models_with, template_models_client,
 };
 #[allow(unused_imports)]
 pub(in crate::ai_gateway) use state::{

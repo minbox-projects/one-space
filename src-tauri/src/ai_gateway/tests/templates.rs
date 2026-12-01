@@ -10,8 +10,9 @@
 //! manual and other-template mappings untouched.
 
 use crate::ai_gateway::commands::{
-    build_gateway_provider, execute_template_sync, record_template_mappings_retired_messages,
-    TerminalSyncProfile, TEMPLATE_SYNC_MESSAGE_INPUTS,
+    build_gateway_provider, execute_template_sync,
+    execute_template_sync_at_generation_with_fetch, record_template_mappings_retired_messages,
+    TemplateSyncExecution, TerminalSyncProfile, TEMPLATE_SYNC_MESSAGE_INPUTS,
 };
 use crate::ai_gateway::templates::{
     apply_create_provider_from_template, apply_delete_provider_model,
@@ -7162,6 +7163,500 @@ fn qianfan_template_sync_key_skips_authentication_marked_keys_and_allows_quota_m
     assert!(
         template_sync_key(&GatewayConfig::default(), "qianfan-token-plan-openai").is_err(),
         "a template with no bound provider must not yield a key"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Qianfan membership join, local preservation and failure boundaries
+// ---------------------------------------------------------------------------
+
+const QIANFAN_PLAN_URL: &str = "https://qianfan.baidubce.com/v2/tokenplan/personal/models";
+const QIANFAN_METADATA_URL: &str = "https://qianfan.baidubce.com/v2/models";
+
+/// REQ-003 / AC-004: the plan list decides membership and order, metadata joins
+/// by exact id, non-text and always-excluded ids are filtered, and a plan model
+/// missing from metadata keeps its seed context and gains a derived name.
+#[tokio::test]
+async fn qianfan_sync_joins_plan_membership_with_metadata_and_filters_non_text() {
+    const KEY: &str = "qianfan-join-key";
+    let template = find_builtin_template("qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must resolve");
+    let mut config = GatewayConfig::default();
+    seed_template(&mut config, template.clone());
+
+    let plan = json!({"data": [
+        {"id": "glm-5.3"},
+        {"id": "deepseek-v4.1-flash"},
+        {"id": "glm-5.1"},
+        {"id": "glm-5.2"},
+        {"id": "glm-5.3-flash"},
+        {"id": "deepseek-v4-pro"},
+        {"id": "deepseek-v4-flash-0731"},
+        {"id": "deepseek-v4-pro-0813"},
+        {"id": "deepseek-v4.1-flash-1017"},
+        {"id": "ernie-5.5-flash-preview"},
+        {"id": "ernie-light-dt-1.0"},
+        {"id": "unlimited-ocr-2"},
+        {"id": "new-chat-x"}
+    ]});
+    let metadata = json!({"data": [
+        {
+            "id": "glm-5.3",
+            "context_length": 999999,
+            "architecture": {"input_modalities": ["text"]}
+        },
+        {
+            "id": "unlimited-ocr-2",
+            "context_length": 123,
+            "architecture": {"input_modalities": ["image"]}
+        },
+        {
+            "id": "meta-only",
+            "context_length": 555,
+            "architecture": {"input_modalities": ["text"]}
+        }
+    ]});
+
+    let body = fetch_qianfan_token_plan_models_with(&template, KEY, |url, token| {
+        let plan = plan.clone();
+        let metadata = metadata.clone();
+        async move {
+            assert_eq!(token.as_deref(), Some(KEY), "the sync must attach the key");
+            if url == QIANFAN_PLAN_URL {
+                Ok(plan.to_string())
+            } else if url == QIANFAN_METADATA_URL {
+                Ok(metadata.to_string())
+            } else {
+                Err(format!("unexpected URL: {url}"))
+            }
+        }
+    })
+    .await
+    .expect("the authenticated Qianfan fetch must succeed");
+
+    let body_value: Value = serde_json::from_str(&body).expect("the returned body must be JSON");
+    let returned_ids: Vec<&str> = body_value["data"]
+        .as_array()
+        .expect("the returned body must carry a data array")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("a returned entry must carry an id"))
+        .collect();
+    assert_eq!(
+        returned_ids,
+        vec![
+            "glm-5.3",
+            "deepseek-v4.1-flash",
+            "glm-5.1",
+            "glm-5.2",
+            "glm-5.3-flash",
+            "deepseek-v4-pro",
+            "deepseek-v4-flash-0731",
+            "deepseek-v4-pro-0813",
+            "deepseek-v4.1-flash-1017",
+            "ernie-5.5-flash-preview",
+            "ernie-light-dt-1.0",
+            "new-chat-x",
+        ],
+        "the returned data ids must follow plan order after filtering"
+    );
+
+    let (view, _notices) =
+        apply_template_sync_from_body(&mut config, "qianfan-token-plan-openai", &body)
+            .expect("the returned body must apply to the built-in template");
+    assert_eq!(
+        view.template.models.len(),
+        12,
+        "twelve plan models must survive the join and filter"
+    );
+    let find = |id: &str| {
+        view.template
+            .models
+            .iter()
+            .find(|model| model.upstream_model == id)
+            .unwrap_or_else(|| panic!("{id} must be in the synced list"))
+    };
+    assert_eq!(
+        find("glm-5.3").context_window,
+        Some(999999),
+        "metadata context_length must join by exact model id"
+    );
+    assert_eq!(
+        find("deepseek-v4.1-flash").context_window,
+        Some(1048576),
+        "a plan model missing from metadata must keep its seeded context window"
+    );
+    assert!(
+        view.template
+            .models
+            .iter()
+            .all(|model| model.upstream_model != "unlimited-ocr-2"),
+        "the always-excluded OCR id must be absent"
+    );
+    assert!(
+        view.template
+            .models
+            .iter()
+            .all(|model| model.upstream_model != "meta-only"),
+        "a metadata-only model must never be added"
+    );
+    let new_chat = find("new-chat-x");
+    assert!(new_chat.enabled, "a newly listed plan model must be enabled");
+    assert_eq!(
+        new_chat.context_window, None,
+        "an undeclared context window must stay absent"
+    );
+    assert_eq!(
+        new_chat.display_name.as_deref(),
+        Some("New Chat X"),
+        "a metadata-less plan model must derive its display name"
+    );
+}
+
+/// REQ-004 / AC-005: a successful sync keeps locally owned model and mapping
+/// values, adds an undeclared new model enabled, and retires a removed model.
+#[tokio::test]
+async fn qianfan_sync_preserves_local_settings_and_retires_removed_models() {
+    const KEY: &str = "qianfan-preserve-key";
+    let template = find_builtin_template("qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must resolve");
+    let mut config = GatewayConfig::default();
+    let mut customized = template.clone();
+    let glm = customized
+        .models
+        .iter_mut()
+        .find(|model| model.upstream_model == "glm-5.3")
+        .expect("the built-in template must carry glm-5.3");
+    glm.local_model = Some("custom-local".to_string());
+    glm.display_name = Some("Custom Display".to_string());
+    glm.enabled = false;
+    glm.reasoning_efforts = vec!["low".to_string(), "high".to_string()];
+    glm.context_window = Some(424242);
+    seed_template(&mut config, customized.clone());
+
+    let mut glm_mapping = mapping_for_template_model(&customized, "glm-5.3");
+    glm_mapping.local_model = "custom-local".to_string();
+    glm_mapping.display_name = Some("Custom Display".to_string());
+    glm_mapping.enabled = false;
+    glm_mapping.reasoning_efforts = vec!["low".to_string(), "high".to_string()];
+    glm_mapping.context_window = Some(424242);
+    let mut provider = bound_provider("p", "qianfan-token-plan-openai");
+    provider.enabled = true;
+    provider.keys = vec![UpstreamKey {
+        id: "qf-key".to_string(),
+        value: KEY.to_string(),
+        enabled: true,
+        ..UpstreamKey::default()
+    }];
+    provider.mappings = vec![glm_mapping, model_mapping("glm-5.1")];
+    config.providers.push(provider);
+
+    let plan = json!({"data": [
+        {"id": "glm-5.3"},
+        {"id": "glm-5.2"},
+        {"id": "glm-5.3-flash"},
+        {"id": "deepseek-v4-pro"},
+        {"id": "deepseek-v4-flash-0731"},
+        {"id": "deepseek-v4-pro-0813"},
+        {"id": "deepseek-v4.1-flash"},
+        {"id": "deepseek-v4.1-flash-1017"},
+        {"id": "ernie-5.5-flash-preview"},
+        {"id": "ernie-light-dt-1.0"},
+        {"id": "fresh-model"}
+    ]});
+    let metadata = json!({"data": []});
+
+    let body = fetch_qianfan_token_plan_models_with(&customized, KEY, |url, _token| {
+        let plan = plan.clone();
+        let metadata = metadata.clone();
+        async move {
+            if url == QIANFAN_PLAN_URL {
+                Ok(plan.to_string())
+            } else if url == QIANFAN_METADATA_URL {
+                Ok(metadata.to_string())
+            } else {
+                Err(format!("unexpected URL: {url}"))
+            }
+        }
+    })
+    .await
+    .expect("the authenticated Qianfan fetch must succeed");
+
+    let (view, _notices) =
+        apply_template_sync_from_body(&mut config, "qianfan-token-plan-openai", &body)
+            .expect("the returned body must apply to the built-in template");
+    let glm = view
+        .template
+        .models
+        .iter()
+        .find(|model| model.upstream_model == "glm-5.3")
+        .expect("glm-5.3 must remain in the template");
+    assert_eq!(
+        glm.local_model.as_deref(),
+        Some("custom-local"),
+        "the local model must be preserved"
+    );
+    assert!(!glm.enabled, "the locally disabled flag must be preserved");
+    assert_eq!(
+        glm.reasoning_efforts,
+        vec!["low".to_string(), "high".to_string()],
+        "explicit reasoning efforts must be preserved"
+    );
+    assert_eq!(
+        glm.context_window,
+        Some(424242),
+        "a locally declared context window must be preserved"
+    );
+
+    let fresh = view
+        .template
+        .models
+        .iter()
+        .find(|model| model.upstream_model == "fresh-model")
+        .expect("fresh-model must be added");
+    assert!(fresh.enabled, "a newly listed model must be added enabled");
+    assert_eq!(
+        fresh.context_window, None,
+        "a new model without metadata has no declared context window"
+    );
+    assert_eq!(
+        fresh.display_name.as_deref(),
+        Some("Fresh Model"),
+        "a new model without metadata derives its display name"
+    );
+
+    assert!(
+        view.template
+            .models
+            .iter()
+            .all(|model| model.upstream_model != "glm-5.1"),
+        "a model removed from the plan must leave the template"
+    );
+    let provider = config
+        .providers
+        .iter()
+        .find(|provider| provider.id == "p")
+        .expect("the bound provider must remain");
+    let glm_mapping =
+        find_mapping(provider, "glm-5.3").expect("the glm-5.3 mapping must remain");
+    assert_eq!(glm_mapping.local_model, "custom-local", "mapping local model");
+    assert_eq!(
+        glm_mapping.display_name.as_deref(),
+        Some("Custom Display"),
+        "mapping display name"
+    );
+    assert!(!glm_mapping.enabled, "mapping disabled flag");
+    assert_eq!(
+        glm_mapping.reasoning_efforts,
+        vec!["low".to_string(), "high".to_string()],
+        "mapping reasoning efforts"
+    );
+    assert_eq!(
+        glm_mapping.context_window,
+        Some(424242),
+        "mapping context window"
+    );
+    assert!(
+        find_mapping(provider, "fresh-model").is_some(),
+        "a new enabled model must gain a mapping"
+    );
+    assert!(
+        find_mapping(provider, "glm-5.1").is_none(),
+        "the removed model's mapping must be retired"
+    );
+    assert!(
+        provider.ignored_models.iter().any(|id| id == "glm-5.1"),
+        "the removed model must be recorded as ignored"
+    );
+}
+
+/// REQ-004 / AC-006: a failed plan or metadata fetch, an empty list and an
+/// invalid payload all fail the sync without writing the persisted config.
+#[tokio::test]
+async fn qianfan_failed_sync_leaves_the_configuration_unchanged() {
+    let _home = super::temp_home("qianfan-sync-failure");
+
+    let template = find_builtin_template("qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must resolve");
+    let mut config = GatewayConfig::default();
+    seed_template(&mut config, template);
+    let mut provider = bound_provider("p", "qianfan-token-plan-openai");
+    provider.enabled = true;
+    provider.keys = vec![UpstreamKey {
+        id: "k".to_string(),
+        value: "k-test".to_string(),
+        enabled: true,
+        ..UpstreamKey::default()
+    }];
+    config.providers.push(provider);
+    crate::ai_gateway::storage::write_config(&config).expect("seed the durable config");
+
+    let snapshot = || {
+        serde_json::to_value(
+            crate::ai_gateway::storage::read_config().expect("read the persisted config"),
+        )
+        .expect("serialize the persisted config")
+    };
+    let before = snapshot();
+    let calls: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+
+    {
+        let sink = calls.clone();
+        let outcome: Result<TemplateSyncExecution, String> =
+            execute_template_sync_at_generation_with_fetch(
+                None,
+                "qianfan-token-plan-openai",
+                0,
+                move |url, token| {
+                    let sink = sink.clone();
+                    async move {
+                        sink.lock()
+                            .expect("call log lock")
+                            .push((url.clone(), token.clone()));
+                        if url == QIANFAN_PLAN_URL {
+                            Err("HTTP 500".to_string())
+                        } else {
+                            Ok(json!({"data": []}).to_string())
+                        }
+                    }
+                },
+            )
+            .await;
+        let error = match outcome {
+            Ok(_) => panic!("a failed plan fetch must fail the sync"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains(QIANFAN_PLAN_URL) && error.contains("HTTP 500"),
+            "the error must name the plan source and reason: {error}"
+        );
+    }
+    assert_eq!(snapshot(), before, "a failed plan fetch must not write config");
+
+    calls.lock().expect("call log lock").clear();
+    {
+        let sink = calls.clone();
+        let outcome: Result<TemplateSyncExecution, String> =
+            execute_template_sync_at_generation_with_fetch(
+                None,
+                "qianfan-token-plan-openai",
+                0,
+                move |url, token| {
+                    let sink = sink.clone();
+                    async move {
+                        sink.lock()
+                            .expect("call log lock")
+                            .push((url.clone(), token.clone()));
+                        if url == QIANFAN_PLAN_URL {
+                            Ok(json!({"data": [{"id": "glm-5.3"}]}).to_string())
+                        } else if url == QIANFAN_METADATA_URL {
+                            Err("HTTP 502".to_string())
+                        } else {
+                            Err(format!("unexpected URL: {url}"))
+                        }
+                    }
+                },
+            )
+            .await;
+        let error = match outcome {
+            Ok(_) => panic!("a failed metadata fetch must fail the sync"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains(QIANFAN_METADATA_URL) && error.contains("HTTP 502"),
+            "the error must name the metadata source and reason: {error}"
+        );
+        assert_eq!(
+            *calls.lock().expect("call log lock"),
+            vec![
+                (QIANFAN_PLAN_URL.to_string(), Some("k-test".to_string())),
+                (
+                    QIANFAN_METADATA_URL.to_string(),
+                    Some("k-test".to_string())
+                ),
+            ],
+            "both fetches must carry the resolved provider key"
+        );
+    }
+    assert_eq!(
+        snapshot(),
+        before,
+        "a failed metadata fetch must not write config"
+    );
+
+    calls.lock().expect("call log lock").clear();
+    {
+        let sink = calls.clone();
+        let outcome: Result<TemplateSyncExecution, String> =
+            execute_template_sync_at_generation_with_fetch(
+                None,
+                "qianfan-token-plan-openai",
+                0,
+                move |url, token| {
+                    let sink = sink.clone();
+                    async move {
+                        sink.lock()
+                            .expect("call log lock")
+                            .push((url.clone(), token.clone()));
+                        if url == QIANFAN_PLAN_URL {
+                            Ok(json!({"data": []}).to_string())
+                        } else if url == QIANFAN_METADATA_URL {
+                            Ok(json!({"data": []}).to_string())
+                        } else {
+                            Err(format!("unexpected URL: {url}"))
+                        }
+                    }
+                },
+            )
+            .await;
+        let error = match outcome {
+            Ok(_) => panic!("an empty plan list must fail the sync"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains(QIANFAN_PLAN_URL),
+            "the error must name the plan source: {error}"
+        );
+    }
+    assert_eq!(snapshot(), before, "an empty plan list must not write config");
+
+    calls.lock().expect("call log lock").clear();
+    {
+        let sink = calls.clone();
+        let outcome: Result<TemplateSyncExecution, String> =
+            execute_template_sync_at_generation_with_fetch(
+                None,
+                "qianfan-token-plan-openai",
+                0,
+                move |url, token| {
+                    let sink = sink.clone();
+                    async move {
+                        sink.lock()
+                            .expect("call log lock")
+                            .push((url.clone(), token.clone()));
+                        if url == QIANFAN_PLAN_URL {
+                            Ok("not-json".to_string())
+                        } else if url == QIANFAN_METADATA_URL {
+                            Ok(json!({"data": []}).to_string())
+                        } else {
+                            Err(format!("unexpected URL: {url}"))
+                        }
+                    }
+                },
+            )
+            .await;
+        let error = match outcome {
+            Ok(_) => panic!("an invalid plan payload must fail the sync"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains(QIANFAN_PLAN_URL),
+            "the error must name the plan source: {error}"
+        );
+    }
+    assert_eq!(
+        snapshot(),
+        before,
+        "an invalid plan payload must not write config"
     );
 }
 
