@@ -2,8 +2,10 @@ use super::inspector::check_domain_match;
 use super::nginx_template::generate_nginx_config;
 use super::types::{SslOrderRequest, SslWatchItemInput};
 use super::watchlist::{add_watch_item, load_watchlist, remove_watch_item};
+use crate::config::test_home::TestHomeGuard;
 use crate::config::ProxyConfig;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -624,8 +626,37 @@ fn test_nginx_template_generation() {
     assert!(config.contains("listen 443 ssl http2;"));
 }
 
+// Test builds resolve the release-profile app dir (~/.config/onespace) because
+// `config::is_dev_build()` is false under `cfg(test)`, so these tests must
+// activate an isolated HOME before any call that resolves app data paths.
+struct TempHome {
+    path: PathBuf,
+    _home_guard: TestHomeGuard,
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn isolated_temp_home(name: &str) -> TempHome {
+    let path = std::env::temp_dir().join(format!(
+        "onespace-ssl-certificate-{}-{}",
+        name,
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&path).expect("create temp home");
+    let guard = TestHomeGuard::set(&path);
+    TempHome {
+        path,
+        _home_guard: guard,
+    }
+}
+
 #[test]
 fn test_watchlist_operations() {
+    let _home = isolated_temp_home("watchlist");
     // Add item
     let input = SslWatchItemInput {
         domain: "test.domain.local".to_string(),
@@ -698,6 +729,8 @@ fn test_ssl_renewal_detection_and_notification() {
     use super::types::{CertificateNode, SslStatus, SslWatchItem};
     use super::watchlist::notify_renewed;
 
+    let _home = isolated_temp_home("renewal-notification");
+
     let item = SslWatchItem {
         id: "watch-item-uuid-1".to_string(),
         domain: "renewed.example.com".to_string(),
@@ -734,6 +767,42 @@ fn test_ssl_renewal_detection_and_notification() {
 
     // 1. 验证 notify_renewed 写入
     notify_renewed(&item, 6, 90, Some(&cert));
+
+    // Verify the notification actually persisted in the isolated home.
+    let app_dir = crate::config::get_app_dir().expect("isolated app dir");
+    let messages_path = app_dir.join("messages").join("messages.json");
+    let content =
+        std::fs::read_to_string(&messages_path).expect("read messages.json from isolated home");
+    let store: serde_json::Value = serde_json::from_str(&content).expect("parse messages.json");
+    let messages = store["messages"].as_array().expect("messages array");
+    assert_eq!(messages.len(), 1, "expected exactly one written message");
+    let message: crate::messages::MessageRecord =
+        serde_json::from_value(messages[0].clone()).expect("deserialize message record");
+    assert_eq!(message.source, "ssl_certificate");
+    assert_eq!(message.category, "renewed");
+    assert_eq!(message.severity, "success");
+    assert_eq!(
+        message.dedupe_key.as_deref(),
+        Some("ssl_renewed:renewed.example.com:443:04A1B2C3D4E5F6")
+    );
+    let detail = message.detail.as_deref().expect("message detail");
+    for fragment in [
+        "域名: renewed.example.com",
+        "别名: Production Service",
+        "端口: 443",
+        "上次巡检剩余天数: 6 天",
+        "当前巡检剩余天数: 90 天",
+        "证书颁发机构: Let's Encrypt Authority X3",
+        "证书序列号: 04A1B2C3D4E5F6",
+        "证书到期时间: ",
+    ] {
+        assert!(
+            detail.contains(fragment),
+            "detail missing {:?}: {}",
+            fragment,
+            detail
+        );
+    }
 
     // 2. 验证判定规则逻辑（与 check_watch_item 内的比对逻辑保持一致）
     let is_renewed = |prev: Option<i64>, current: i64, is_valid: bool, is_expired: bool| -> bool {
