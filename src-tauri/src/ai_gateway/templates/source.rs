@@ -834,6 +834,146 @@ pub(super) fn parse_model_list_source(
     Ok(merged)
 }
 
+/// Canonical Qianfan Token Plan personal model-list URL. A Qianfan sync sends a
+/// provider key only to this URL and the fixed metadata URL below.
+const QIANFAN_TOKEN_PLAN_MODELS_URL: &str =
+    "https://qianfan.baidubce.com/v2/tokenplan/personal/models";
+/// Canonical Qianfan model metadata catalogue URL used for context and input
+/// modalities, independent of the template's `models_url`.
+const QIANFAN_MODEL_METADATA_URL: &str = "https://qianfan.baidubce.com/v2/models";
+/// The only Qianfan model id always excluded from the synced plan membership,
+/// even when its metadata is missing.
+const QIANFAN_EXCLUDED_MODEL_ID: &str = "unlimited-ocr-2";
+
+/// Whether a metadata entry may serve a plan model: an entry whose
+/// `architecture.input_modalities` array exists must list `"text"`, while a
+/// missing architecture or missing `input_modalities` keeps the model.
+fn qianfan_metadata_accepts_text(entry: &Value) -> bool {
+    match entry
+        .get("architecture")
+        .and_then(|architecture| architecture.get("input_modalities"))
+        .and_then(Value::as_array)
+    {
+        Some(modalities) => modalities
+            .iter()
+            .any(|modality| modality.as_str() == Some("text")),
+        None => true,
+    }
+}
+
+/// Fetch a Qianfan Token Plan personal model list with a provider key and join
+/// it against the fixed Qianfan metadata catalogue.
+///
+/// The template's `models_url` must equal the canonical plan URL, otherwise the
+/// call fails before invoking `fetch` so the key is never sent elsewhere. The
+/// closure is then called exactly twice — the plan URL and the metadata URL —
+/// both with `Some(key)`. The plan list alone determines membership and order
+/// (duplicate ids keep the first); metadata supplies `context_length` and the
+/// text-input filter by exact id, never adding a model. `unlimited-ocr-2` is
+/// always excluded and an empty effective list is an error. The returned body
+/// is `{"data":[{"id":..., "context_length":...}]}` with `context_length`
+/// omitted when undeclared. No error ever contains the key.
+pub(in crate::ai_gateway) async fn fetch_qianfan_token_plan_models_with<F, Fut>(
+    template: &ProviderTemplate,
+    key: &str,
+    mut fetch: F,
+) -> Result<String, String>
+where
+    F: FnMut(String, Option<String>) -> Fut + Send,
+    Fut: core::future::Future<Output = Result<String, String>> + Send,
+{
+    let declared_url = template.models_url.as_deref().map(str::trim).unwrap_or("");
+    if declared_url != QIANFAN_TOKEN_PLAN_MODELS_URL {
+        return Err(format!(
+            "template '{}' must declare the canonical Qianfan Token Plan model-list URL {QIANFAN_TOKEN_PLAN_MODELS_URL} before a key can be sent",
+            template.id
+        ));
+    }
+
+    let plan_body = fetch(
+        QIANFAN_TOKEN_PLAN_MODELS_URL.to_string(),
+        Some(key.to_string()),
+    )
+    .await
+    .map_err(|reason| format!("failed to fetch {QIANFAN_TOKEN_PLAN_MODELS_URL}: {reason}"))?;
+    let metadata_body = fetch(
+        QIANFAN_MODEL_METADATA_URL.to_string(),
+        Some(key.to_string()),
+    )
+    .await
+    .map_err(|reason| format!("failed to fetch {QIANFAN_MODEL_METADATA_URL}: {reason}"))?;
+
+    let plan_value: Value = serde_json::from_str(&plan_body).map_err(|error| {
+        format!("invalid payload from {QIANFAN_TOKEN_PLAN_MODELS_URL}: {error}")
+    })?;
+    let plan_entries = plan_value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            format!("invalid payload from {QIANFAN_TOKEN_PLAN_MODELS_URL}: the data array is missing")
+        })?;
+    let mut plan_ids: Vec<String> = Vec::with_capacity(plan_entries.len());
+    for entry in plan_entries {
+        let identifier = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|identifier| !identifier.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "invalid payload from {QIANFAN_TOKEN_PLAN_MODELS_URL}: a model entry has no non-empty string id"
+                )
+            })?;
+        if !plan_ids.iter().any(|existing| existing == identifier) {
+            plan_ids.push(identifier.to_string());
+        }
+    }
+
+    let metadata_value: Value = serde_json::from_str(&metadata_body)
+        .map_err(|error| format!("invalid payload from {QIANFAN_MODEL_METADATA_URL}: {error}"))?;
+    let metadata_entries = metadata_value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            format!("invalid payload from {QIANFAN_MODEL_METADATA_URL}: the data array is missing")
+        })?;
+
+    let mut data: Vec<Value> = Vec::with_capacity(plan_ids.len());
+    for identifier in plan_ids {
+        if identifier == QIANFAN_EXCLUDED_MODEL_ID {
+            continue;
+        }
+        let metadata = metadata_entries.iter().find(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some(identifier.as_str())
+        });
+        let mut context_length = None;
+        if let Some(metadata) = metadata {
+            if !qianfan_metadata_accepts_text(metadata) {
+                continue;
+            }
+            context_length = metadata
+                .get("context_length")
+                .and_then(Value::as_u64)
+                .filter(|value| *value > 0 && *value <= u32::MAX as u64);
+        }
+        let mut entry = serde_json::Map::new();
+        entry.insert("id".to_string(), Value::String(identifier));
+        if let Some(context_length) = context_length {
+            entry.insert("context_length".to_string(), Value::from(context_length));
+        }
+        data.push(Value::Object(entry));
+    }
+
+    if data.is_empty() {
+        return Err(format!(
+            "the Qianfan Token Plan model list at {QIANFAN_TOKEN_PLAN_MODELS_URL} is empty after filtering"
+        ));
+    }
+
+    serde_json::to_string(&serde_json::json!({ "data": data }))
+        .map_err(|error| format!("failed to encode the Qianfan model list: {error}"))
+}
+
 /// Fetch a template's model list through an injectable request seam and, for the
 /// built-in CommandCode plan templates, keep only the ordinary-list entries their
 /// plan tier allows while enriching them from the official client catalog.

@@ -18,13 +18,14 @@ use crate::ai_gateway::templates::{
     apply_delete_provider_template, apply_restore_provider_model,
     apply_template_sync_from_body, apply_template_sync_with,
     apply_template_sync_with_notices, apply_upsert_provider_template, builtin_templates,
-    fetch_template_models_with, find_builtin_template, parse_template_snapshot,
-    provider_template_views, ProviderRetirementNotice, ProviderTemplateView,
+    fetch_qianfan_token_plan_models_with, fetch_template_models_with, find_builtin_template,
+    parse_template_snapshot, provider_template_views, template_sync_key, ProviderRetirementNotice,
+    ProviderTemplateView,
 };
 use crate::ai_gateway::types_config::{
-    ErrorStrategy, GatewayConfig, GatewayKey, GatewayUpstreamProvider, ModelMapping, ModelPrice,
-    ProviderTemplate, ProviderTemplateModel, ProviderTemplateState, QuotaStrategy, SyncStrategy,
-    TerminalSyncRecord, TransportStrategy, UpstreamProtocol,
+    ErrorStrategy, GatewayConfig, GatewayKey, GatewayUpstreamProvider, KeyFailureKind, ModelMapping,
+    ModelPrice, ProviderTemplate, ProviderTemplateModel, ProviderTemplateState, QuotaStrategy,
+    SyncStrategy, TerminalSyncRecord, TransportStrategy, UpstreamKey, UpstreamProtocol,
 };
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -6978,6 +6979,190 @@ fn qianfan_strategy_values_are_tolerant_and_additive() {
     assert_eq!(template.sync_strategy, SyncStrategy::Generic);
     assert_eq!(template.quota_strategy, QuotaStrategy::NoQuota);
     assert_eq!(template.error_strategy, ErrorStrategy::Generic);
+}
+
+/// REQ-002 / AC-002 / AC-003: an enabled key on the first enabled provider bound
+/// to the template supplies the sync credential, and that key reaches only the
+/// canonical plan and metadata endpoints. The returned body joins metadata by id.
+#[tokio::test]
+async fn qianfan_sync_sends_the_first_usable_provider_key_to_the_canonical_endpoints() {
+    const PLAN_URL: &str = "https://qianfan.baidubce.com/v2/tokenplan/personal/models";
+    const METADATA_URL: &str = "https://qianfan.baidubce.com/v2/models";
+
+    let mut config = GatewayConfig::default();
+    let mut first = bound_provider("first", "qianfan-token-plan-openai");
+    first.keys = vec![UpstreamKey {
+        id: "first-key".to_string(),
+        name: "disabled key".to_string(),
+        value: "first-key".to_string(),
+        enabled: false,
+        ..UpstreamKey::default()
+    }];
+    config.providers.push(first);
+    let mut second = bound_provider("second", "qianfan-token-plan-openai");
+    second.keys = vec![UpstreamKey {
+        id: "second-key".to_string(),
+        name: "enabled key".to_string(),
+        value: "second-key".to_string(),
+        enabled: true,
+        ..UpstreamKey::default()
+    }];
+    config.providers.push(second);
+
+    assert_eq!(
+        template_sync_key(&config, "qianfan-token-plan-openai"),
+        Ok("second-key".to_string()),
+        "the first enabled, non-empty key on an enabled bound provider must supply the credential"
+    );
+
+    let template = find_builtin_template("qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must resolve");
+    let calls: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = calls.clone();
+    let body =
+        fetch_qianfan_token_plan_models_with(&template, "second-key", move |url, token| {
+            let sink = sink.clone();
+            async move {
+                sink.lock()
+                    .expect("call log lock")
+                    .push((url.clone(), token.clone()));
+                if url == PLAN_URL {
+                    Ok(json!({"data": [{"id": "glm-5.3"}]}).to_string())
+                } else if url == METADATA_URL {
+                    Ok(json!({"data": [{"id": "glm-5.3", "context_length": 123}]}).to_string())
+                } else {
+                    Err(format!("unexpected URL: {url}"))
+                }
+            }
+        })
+        .await
+        .expect("the authenticated sync must succeed");
+
+    assert_eq!(
+        *calls.lock().expect("call log lock"),
+        vec![
+            (PLAN_URL.to_string(), Some("second-key".to_string())),
+            (METADATA_URL.to_string(), Some("second-key".to_string())),
+        ],
+        "the credential must reach only the canonical plan and metadata endpoints"
+    );
+
+    let mut seeded = GatewayConfig::default();
+    seed_template(&mut seeded, template);
+    let (view, _notices) =
+        apply_template_sync_from_body(&mut seeded, "qianfan-token-plan-openai", &body)
+            .expect("the returned body must apply to the built-in template");
+    let glm = view
+        .template
+        .models
+        .iter()
+        .find(|model| model.upstream_model == "glm-5.3")
+        .expect("glm-5.3 must be in the synced list");
+    assert_eq!(
+        glm.context_window,
+        Some(123),
+        "metadata context_length must join by exact model id"
+    );
+}
+
+/// REQ-002 / AC-002 counterexample: a custom template with a non-canonical
+/// `models_url` fails before any fetch, so the credential is never sent.
+#[tokio::test]
+async fn qianfan_sync_rejects_a_non_canonical_models_url_before_sending_the_key() {
+    let mut template = find_builtin_template("qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must resolve");
+    template.models_url = Some("https://evil.example/collect".to_string());
+
+    let calls = Arc::new(Mutex::new(0usize));
+    let sink = calls.clone();
+    let error = fetch_qianfan_token_plan_models_with(&template, "secret-key", move |_url, _token| {
+        let sink = sink.clone();
+        async move {
+            *sink.lock().expect("call counter lock") += 1;
+            Ok("{}".to_string())
+        }
+    })
+    .await
+    .expect_err("a non-canonical models_url must be rejected");
+
+    assert_eq!(
+        *calls.lock().expect("call counter lock"),
+        0,
+        "no request may be sent for a non-canonical URL"
+    );
+    assert!(
+        !error.contains("secret-key"),
+        "the error must not leak the credential: {error}"
+    );
+}
+
+/// REQ-002 / AC-003: an authentication-marked key is never usable, a
+/// quota-marked key stays eligible, and a missing or unusable key is an error
+/// that names the template without echoing the credential.
+#[test]
+fn qianfan_template_sync_key_skips_authentication_marked_keys_and_allows_quota_marks() {
+    let auth_key = |value: &str| UpstreamKey {
+        id: "auth".to_string(),
+        name: "authentication mark".to_string(),
+        value: value.to_string(),
+        enabled: true,
+        auto_marked: true,
+        failure_kind: Some(KeyFailureKind::Authentication),
+        ..UpstreamKey::default()
+    };
+    let quota_key = |value: &str| UpstreamKey {
+        id: "quota".to_string(),
+        name: "quota mark".to_string(),
+        value: value.to_string(),
+        enabled: true,
+        auto_marked: true,
+        failure_kind: Some(KeyFailureKind::Quota),
+        ..UpstreamKey::default()
+    };
+
+    let mut config = GatewayConfig::default();
+    let mut other = bound_provider("other", "another-template");
+    other.keys = vec![UpstreamKey {
+        value: "other-key".to_string(),
+        ..UpstreamKey::default()
+    }];
+    config.providers.push(other);
+    let mut disabled = bound_provider("disabled", "qianfan-token-plan-openai");
+    disabled.enabled = false;
+    disabled.keys = vec![UpstreamKey {
+        value: "disabled-provider-key".to_string(),
+        ..UpstreamKey::default()
+    }];
+    config.providers.push(disabled);
+    let mut marked = bound_provider("marked", "qianfan-token-plan-openai");
+    marked.keys = vec![auth_key("auth-key"), quota_key("quota-key")];
+    config.providers.push(marked);
+
+    assert_eq!(
+        template_sync_key(&config, "qianfan-token-plan-openai"),
+        Ok("quota-key".to_string()),
+        "an authentication mark disqualifies a key while a quota mark keeps it eligible"
+    );
+
+    let mut auth_only = GatewayConfig::default();
+    let mut auth_provider = bound_provider("auth-only", "qianfan-token-plan-openai");
+    auth_provider.keys = vec![auth_key("auth-key")];
+    auth_only.providers.push(auth_provider);
+    let error = template_sync_key(&auth_only, "qianfan-token-plan-openai")
+        .expect_err("only an authentication-marked key must not be usable");
+    assert!(
+        error.contains("qianfan-token-plan-openai"),
+        "the error must name the template id: {error}"
+    );
+    assert!(
+        !error.contains("auth-key"),
+        "the error must not leak the credential: {error}"
+    );
+
+    assert!(
+        template_sync_key(&GatewayConfig::default(), "qianfan-token-plan-openai").is_err(),
+        "a template with no bound provider must not yield a key"
+    );
 }
 
 

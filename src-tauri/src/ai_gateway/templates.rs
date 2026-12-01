@@ -30,9 +30,11 @@ pub(in crate::ai_gateway) use propagation::{
 #[cfg(test)]
 pub use propagation::apply_template_sync_with;
 #[allow(unused_imports)]
-pub(in crate::ai_gateway) use source::{fetch_template_models, fetch_template_models_with};
+pub(in crate::ai_gateway) use source::{
+    fetch_qianfan_token_plan_models_with, fetch_template_models, fetch_template_models_with,
+};
 #[allow(unused_imports)]
 pub(in crate::ai_gateway) use state::{
     effective_provider_template, effective_quota_strategy, effective_template,
-    effective_transport_strategy,
+    effective_transport_strategy, template_sync_key,
 };

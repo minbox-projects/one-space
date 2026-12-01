@@ -2,8 +2,8 @@
 
 use super::super::storage::new_provider_id;
 use super::super::types_config::{
-    GatewayConfig, GatewayUpstreamProvider, ProviderTemplate, ProviderTemplateState, QuotaStrategy,
-    TransportStrategy,
+    GatewayConfig, GatewayUpstreamProvider, KeyFailureKind, ProviderTemplate,
+    ProviderTemplateState, QuotaStrategy, TransportStrategy,
 };
 use super::snapshot::{builtin_templates, find_builtin_template};
 
@@ -81,6 +81,38 @@ pub(in crate::ai_gateway) fn effective_transport_strategy(
     effective_provider_template(config, provider)
         .map(|template| template.transport_strategy)
         .unwrap_or_default()
+}
+
+/// Resolve the credential a template-scoped sync may use.
+///
+/// Providers are scanned in configuration order and only an enabled provider
+/// bound to `template_id` is considered. Within that provider the first enabled
+/// key whose trimmed value is non-empty supplies the credential; a key marked
+/// [`KeyFailureKind::Authentication`] is unusable, while a quota-marked key
+/// stays eligible because the sync is a read-only catalogue request. The
+/// returned value is never included in the actionable error when no eligible
+/// key exists.
+pub(in crate::ai_gateway) fn template_sync_key(
+    config: &GatewayConfig,
+    template_id: &str,
+) -> Result<String, String> {
+    for provider in &config.providers {
+        if !provider.enabled || provider.template_id.as_deref() != Some(template_id) {
+            continue;
+        }
+        for key in &provider.keys {
+            if !key.enabled
+                || key.failure_kind == Some(KeyFailureKind::Authentication)
+                || key.value.trim().is_empty()
+            {
+                continue;
+            }
+            return Ok(key.value.clone());
+        }
+    }
+    Err(format!(
+        "template '{template_id}' has no enabled non-empty API key on an enabled provider; add a key to a provider using this template or clear its authentication mark"
+    ))
 }
 
 /// Build the ordered view of provider templates: persisted sync/custom results
