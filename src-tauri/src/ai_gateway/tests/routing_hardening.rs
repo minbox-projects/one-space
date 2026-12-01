@@ -20,8 +20,8 @@ use super::{
 use crate::ai_gateway::runtime_http::{attempt_non_streaming, start_server, stop_server};
 use crate::ai_gateway::storage::{config_path, read_config, write_config};
 use crate::ai_gateway::{
-    ai_gateway_upsert_provider, GatewayConfig, GatewayUpstreamProvider, KeyFailureKind,
-    GATEWAY_CONFIG_SCHEMA_VERSION,
+    ai_gateway_upsert_provider, ErrorStrategy, GatewayConfig, GatewayUpstreamProvider,
+    KeyFailureKind, ProviderTemplate, ProviderTemplateState, GATEWAY_CONFIG_SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1482,4 +1482,178 @@ async fn key_state_published_during_a_request_is_observed_by_the_next_attempt() 
         Some(KeyFailureKind::Authentication),
         "the published mark must keep its kind"
     );
+}
+
+// ===========================================================================
+// Qianfan code-aware error strategy through a mock upstream (REQ-005)
+// ===========================================================================
+
+/// A single-key provider bound to the `qianfan-qf` template, with one mapping.
+fn qianfan_provider(base_url: &str) -> GatewayUpstreamProvider {
+    let mut provider = upstream_provider(
+        "qianfan-provider",
+        "Qianfan Provider",
+        base_url,
+        "sk-qianfan",
+        Some("remote-model"),
+    );
+    provider.template_id = Some("qianfan-qf".to_string());
+    provider.mappings = vec![mapping("local-model", "remote-model", None)];
+    provider
+}
+
+/// Persist the bound provider together with a template state declaring the
+/// code-aware error strategy, so the relay resolves it at the failure site.
+fn seed_qianfan_provider(provider: &GatewayUpstreamProvider) {
+    let template = ProviderTemplate {
+        id: "qianfan-qf".to_string(),
+        error_strategy: ErrorStrategy::QianfanTokenPlan,
+        ..ProviderTemplate::default()
+    };
+    let mut config = GatewayConfig::default();
+    config.keys.push(key_named("k1", "local-key"));
+    config.provider_templates.push(ProviderTemplateState {
+        template_id: "qianfan-qf".to_string(),
+        template: Some(template),
+        synced_at: Some(1),
+        source: None,
+    });
+    config.providers.push(provider.clone());
+    write_config(&config).expect("seed qianfan config");
+}
+
+/// The persisted Qianfan provider, read back through the encrypted config path.
+fn stored_qianfan_provider() -> GatewayUpstreamProvider {
+    read_config()
+        .expect("configuration must stay readable")
+        .providers
+        .into_iter()
+        .find(|provider| provider.id == "qianfan-provider")
+        .expect("the Qianfan provider must persist")
+}
+
+#[tokio::test]
+async fn qianfan_subscription_error_keeps_the_mapping_enabled() {
+    let _home = temp_home("qianfan-subscription-error");
+    let (upstream_url, log) = spawn_mock_upstream(|_| {
+        MockReply::Json(
+            403,
+            json!({"error": {"code": "no_subscription", "message": "no active subscription"}}),
+        )
+    })
+    .await;
+    let provider = qianfan_provider(&upstream_url);
+    seed_qianfan_provider(&provider);
+    let body = serde_json::to_vec(
+        &json!({"model":"local-model","messages":[{"role":"user","content":"hi"}]}),
+    )
+    .expect("request body");
+
+    let mut attempts = Vec::new();
+    let _ = attempt_non_streaming(
+        std::slice::from_ref(&provider),
+        "/v1/chat/completions",
+        &body,
+        Some("local-model"),
+        &HashMap::new(),
+        false,
+        None,
+        &mut attempts,
+    )
+    .await;
+
+    assert_eq!(attempts.len(), 1, "a subscription error switches without retry");
+    assert_eq!(log.lock().expect("mock log").len(), 1, "one upstream request");
+    let stored = stored_qianfan_provider();
+    let key = &stored.keys[0];
+    assert!(key.auto_marked, "the key must be marked quota-scoped");
+    assert_eq!(key.failure_kind, Some(KeyFailureKind::Quota));
+    assert!(!stored.mappings[0].auto_disabled, "the mapping stays enabled");
+}
+
+#[tokio::test]
+async fn qianfan_unsupported_model_returns_the_upstream_error() {
+    let _home = temp_home("qianfan-unsupported-model");
+    let (upstream_url, log) = spawn_mock_upstream(|_| {
+        MockReply::Json(
+            403,
+            json!({"error": {
+                "code": "token_plan_person_model_not_supported",
+                "message": "model not supported"
+            }}),
+        )
+    })
+    .await;
+    let provider = qianfan_provider(&upstream_url);
+    seed_qianfan_provider(&provider);
+    let body = serde_json::to_vec(
+        &json!({"model":"local-model","messages":[{"role":"user","content":"hi"}]}),
+    )
+    .expect("request body");
+
+    let mut attempts = Vec::new();
+    let response = attempt_non_streaming(
+        std::slice::from_ref(&provider),
+        "/v1/chat/completions",
+        &body,
+        Some("local-model"),
+        &HashMap::new(),
+        false,
+        None,
+        &mut attempts,
+    )
+    .await;
+
+    let text = String::from_utf8_lossy(&response.body);
+    assert_eq!(response.status, 403, "the upstream error reaches the client: {text}");
+    assert!(
+        text.contains("token_plan_person_model_not_supported") || text.contains("model not supported"),
+        "the upstream error text must survive: {text}"
+    );
+    assert_eq!(attempts.len(), 1, "an unsupported model is request-scoped");
+    assert_eq!(log.lock().expect("mock log").len(), 1, "one upstream request");
+    let stored = stored_qianfan_provider();
+    let key = &stored.keys[0];
+    assert!(!key.auto_marked, "the key must not be marked");
+    assert_eq!(key.failure_kind, None);
+    assert!(!stored.mappings[0].auto_disabled, "the mapping stays enabled");
+}
+
+#[tokio::test]
+async fn qianfan_invalid_iam_token_marks_only_the_key() {
+    let _home = temp_home("qianfan-invalid-iam-token");
+    let (upstream_url, log) = spawn_mock_upstream(|_| {
+        MockReply::Json(
+            401,
+            json!({"error": {"code": "invalid_iam_token", "message": "invalid token"}}),
+        )
+    })
+    .await;
+    let provider = qianfan_provider(&upstream_url);
+    seed_qianfan_provider(&provider);
+    let body = serde_json::to_vec(
+        &json!({"model":"local-model","messages":[{"role":"user","content":"hi"}]}),
+    )
+    .expect("request body");
+
+    let mut attempts = Vec::new();
+    let _ = attempt_non_streaming(
+        std::slice::from_ref(&provider),
+        "/v1/chat/completions",
+        &body,
+        Some("local-model"),
+        &HashMap::new(),
+        false,
+        None,
+        &mut attempts,
+    )
+    .await;
+
+    assert_eq!(attempts.len(), 1, "an authentication error switches without retry");
+    assert_eq!(log.lock().expect("mock log").len(), 1, "one upstream request");
+    let stored = stored_qianfan_provider();
+    let key = &stored.keys[0];
+    assert!(key.auto_marked, "the key must be marked authentication-scoped");
+    assert_eq!(key.failure_kind, Some(KeyFailureKind::Authentication));
+    assert!(!stored.mappings[0].auto_disabled, "the mapping stays enabled");
 }

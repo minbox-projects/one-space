@@ -14,17 +14,23 @@
 //! upstream/downstream I/O. The functions here decide *what* to do next; the
 //! transports execute the I/O.
 
-use super::runtime_http::{emit_config_updated, emit_key_auth_failed, emit_mapping_auto_disabled};
+use super::runtime_http::{
+    emit_config_updated, emit_key_auth_failed, emit_mapping_auto_disabled,
+    is_missing_historical_reasoning_rejection,
+};
 use super::selection::{
-    clear_key_runtime_state, clear_mapping_runtime_state, find_key_probe_candidate,
-    is_authentication_error_message, is_quota_exceeded_message, mapping_matches_key,
-    mark_key_failure, quota_mark_expired, rearm_key_probe, rearm_mapping_probe_cooldown,
-    register_mapping_failure_with_threshold, register_mapping_success,
-    select_usable_key, FailureClass, MappingTarget,
+    classify_failure_with_message, clear_key_runtime_state, clear_mapping_runtime_state,
+    find_key_probe_candidate, is_authentication_error_message, is_quota_exceeded_message,
+    is_retryable_with_message, mapping_matches_key, mark_key_failure, quota_mark_expired,
+    rearm_key_probe, rearm_mapping_probe_cooldown, register_mapping_failure_with_threshold,
+    register_mapping_success, select_usable_key, FailureClass, MappingTarget,
 };
 use super::storage::{modify_config, read_config_shared};
+use super::templates::effective_provider_template;
 use super::usage_log::sanitize_error_text;
-use super::{now_ts, GatewayConfig, GatewayUpstreamProvider, KeyFailureKind, UpstreamProtocol};
+use super::{
+    now_ts, ErrorStrategy, GatewayConfig, GatewayUpstreamProvider, KeyFailureKind, UpstreamProtocol,
+};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
@@ -1002,4 +1008,145 @@ pub(in crate::ai_gateway) fn excluded_key_summary(
         categories.push(format!("{user_disabled} user disabled"));
     }
     format!("no usable upstream key ({})", categories.join(", "))
+}
+
+/// Resolve a provider's effective error-handling strategy from its bound
+/// template through the current persisted configuration. An unbound,
+/// unknown/deleted or broken binding, and a configuration read failure, all
+/// fall back to [`ErrorStrategy::Generic`] so the generic classifier stays in
+/// force.
+pub(in crate::ai_gateway) fn provider_error_strategy(
+    provider: &GatewayUpstreamProvider,
+) -> ErrorStrategy {
+    let Ok(config) = read_config_shared() else {
+        return ErrorStrategy::Generic;
+    };
+    effective_provider_template(&config, provider)
+        .map(|template| template.error_strategy)
+        .unwrap_or_default()
+}
+
+/// Whether the Qianfan Token Plan strategy recognizes `code` as one that takes
+/// precedence over the HTTP status.
+fn qianfan_known_code(code: &str) -> bool {
+    matches!(
+        code,
+        "internal_error"
+            | "subscription_expired"
+            | "no_subscription"
+            | "token_plan_person_model_not_supported"
+            | "token_quota_exceeded"
+            | "token_plan_person_rate_limit_exceeded"
+            | "invalid_iam_token"
+            | "token_plan_person_api_key_required"
+            | "token_plan_person_api_key_not_allowed"
+    )
+}
+
+/// Classify an upstream failure, honoring a recognized Qianfan Token Plan error
+/// code ahead of the HTTP status. Every other strategy, and a missing or
+/// unrecognized code, delegates to the generic status-and-message classifier.
+pub(in crate::ai_gateway) fn classify_failure_with_code(
+    strategy: ErrorStrategy,
+    status: u16,
+    network_error: bool,
+    body_parsed: bool,
+    error_message: Option<&str>,
+    error_code: Option<&str>,
+) -> FailureClass {
+    if strategy == ErrorStrategy::QianfanTokenPlan {
+        if let Some(code) = error_code.filter(|code| qianfan_known_code(code)) {
+            return match code {
+                "internal_error" | "token_quota_exceeded" => FailureClass::Retryable,
+                "subscription_expired"
+                | "no_subscription"
+                | "token_plan_person_rate_limit_exceeded"
+                | "invalid_iam_token"
+                | "token_plan_person_api_key_required"
+                | "token_plan_person_api_key_not_allowed" => FailureClass::Transient,
+                "token_plan_person_model_not_supported" => FailureClass::ReturnToClient,
+                _ => unreachable!("every known code is matched above"),
+            };
+        }
+    }
+    classify_failure_with_message(status, network_error, body_parsed, error_message)
+}
+
+/// Classify one failed attempt for a transport, composing the model-pool
+/// transients with the code-aware classifier. A pool candidate keeps
+/// [`FailureClass::Transient`] for a retired upstream model's 410 Gone, a
+/// model-capacity 413, and the missing-historical-reasoning rejection, so the
+/// pool skips that candidate without touching keys or mapping health. Every
+/// other case, and every ordinary attempt, delegates to
+/// [`classify_failure_with_code`] so a recognized Qianfan Token Plan error code
+/// still wins over the HTTP status.
+pub(in crate::ai_gateway) fn classify_attempt_failure_with_code(
+    strategy: ErrorStrategy,
+    status: u16,
+    network_error: bool,
+    body_parsed: bool,
+    error_message: Option<&str>,
+    error_code: Option<&str>,
+    pool_candidate: bool,
+) -> FailureClass {
+    if pool_candidate
+        && (matches!(status, 410 | 413)
+            || is_missing_historical_reasoning_rejection(status, error_message))
+    {
+        return FailureClass::Transient;
+    }
+    classify_failure_with_code(
+        strategy,
+        status,
+        network_error,
+        body_parsed,
+        error_message,
+        error_code,
+    )
+}
+
+/// Resolve the key-scoped mark for a failure, honoring a recognized Qianfan
+/// Token Plan error code ahead of the status. Every other strategy, and a
+/// missing or unrecognized code, delegates to the generic key classifier.
+pub(in crate::ai_gateway) fn key_failure_kind_with_code(
+    strategy: ErrorStrategy,
+    status: u16,
+    error_message: Option<&str>,
+    error_code: Option<&str>,
+) -> Option<KeyFailureKind> {
+    if strategy == ErrorStrategy::QianfanTokenPlan {
+        if let Some(code) = error_code.filter(|code| qianfan_known_code(code)) {
+            return match code {
+                "subscription_expired" | "no_subscription" | "token_quota_exceeded" => {
+                    Some(KeyFailureKind::Quota)
+                }
+                "invalid_iam_token"
+                | "token_plan_person_api_key_required"
+                | "token_plan_person_api_key_not_allowed" => Some(KeyFailureKind::Authentication),
+                _ => None,
+            };
+        }
+    }
+    key_failure_kind(status, error_message)
+}
+
+/// Whether a failure may retry the same provider, honoring a recognized Qianfan
+/// Token Plan error code ahead of the status. Every other strategy, and a
+/// missing or unrecognized code, delegates to the generic retry rule.
+pub(in crate::ai_gateway) fn is_retryable_with_code(
+    strategy: ErrorStrategy,
+    class: FailureClass,
+    status: u16,
+    error_message: Option<&str>,
+    error_code: Option<&str>,
+) -> bool {
+    if strategy == ErrorStrategy::QianfanTokenPlan {
+        if let Some(code) = error_code.filter(|code| qianfan_known_code(code)) {
+            return matches!(
+                code,
+                "internal_error" | "token_plan_person_rate_limit_exceeded"
+            );
+        }
+    }
+    is_retryable_with_message(class, status, error_message)
 }

@@ -380,17 +380,28 @@ fn scheduler_shutdown_requested() -> bool {
 }
 
 /// The eligible templates for one batch: the ordered template views that carry
-/// a non-empty trimmed `models_url`.
+/// a non-empty trimmed `models_url`. A `qianfan_token_plan` template is
+/// additionally eligible only when an enabled provider bound to it supplies a
+/// usable key, so the automatic batch never attempts a keyless authenticated
+/// sync.
 pub(in crate::ai_gateway) fn eligible_template_ids(config: &super::GatewayConfig) -> Vec<String> {
     super::templates::provider_template_views(config)
         .unwrap_or_default()
         .into_iter()
         .filter(|view| {
-            view.template
+            let has_models_url = view
+                .template
                 .models_url
                 .as_deref()
                 .map(str::trim)
-                .is_some_and(|url| !url.is_empty())
+                .is_some_and(|url| !url.is_empty());
+            if !has_models_url {
+                return false;
+            }
+            if view.template.sync_strategy == super::types_config::SyncStrategy::QianfanTokenPlan {
+                return super::templates::template_sync_key(config, &view.template.id).is_ok();
+            }
+            true
         })
         .map(|view| view.template.id)
         .collect()

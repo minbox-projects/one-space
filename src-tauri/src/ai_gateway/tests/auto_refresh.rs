@@ -26,8 +26,8 @@ use crate::ai_gateway::auto_refresh::{
 };
 use crate::ai_gateway::templates::ProviderTemplateView;
 use crate::ai_gateway::types_config::{
-    GatewayConfig, GatewayUpstreamProvider, ModelMapping, ProviderTemplate, ProviderTemplateModel,
-    ProviderTemplateState, UpstreamProtocol,
+    GatewayConfig, GatewayUpstreamProvider, KeyFailureKind, ModelMapping, ProviderTemplate,
+    ProviderTemplateModel, ProviderTemplateState, SyncStrategy, UpstreamKey, UpstreamProtocol,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -474,4 +474,67 @@ async fn automatic_template_sync_broadcasts_config_update() {
     );
 
     clear_config_update_events();
+}
+
+/// AC-003: a Qianfan strategy template is eligible only when an enabled bound
+/// provider supplies a usable key. No key or an authentication-marked key skips
+/// the template; a quota-marked key keeps it eligible for the read-only sync.
+#[test]
+fn qianfan_auto_refresh_skips_templates_without_a_usable_key() {
+    let template = ProviderTemplate {
+        sync_strategy: SyncStrategy::QianfanTokenPlan,
+        ..sample_template(
+            "qf-no-key",
+            Some("https://qianfan.baidubce.com/v2/tokenplan/personal/models"),
+        )
+    };
+    let state = || ProviderTemplateState {
+        template_id: "qf-no-key".to_string(),
+        template: Some(template.clone()),
+        synced_at: None,
+        source: None,
+    };
+    let bound = |failure_kind: Option<KeyFailureKind>| GatewayUpstreamProvider {
+        id: "qf-provider".to_string(),
+        name: "Qianfan".to_string(),
+        base_url: "https://qianfan.baidubce.com/v2/tokenplan/personal".to_string(),
+        template_id: Some("qf-no-key".to_string()),
+        keys: vec![UpstreamKey {
+            id: "qf-key".to_string(),
+            name: "qianfan key".to_string(),
+            value: "qf-key".to_string(),
+            enabled: true,
+            auto_marked: failure_kind.is_some(),
+            failure_kind,
+            ..UpstreamKey::default()
+        }],
+        ..GatewayUpstreamProvider::default()
+    };
+
+    let mut no_provider = GatewayConfig::default();
+    no_provider.provider_templates = vec![state()];
+    assert!(
+        !eligible_template_ids(&no_provider).contains(&"qf-no-key".to_string()),
+        "a Qianfan template with no bound provider must be skipped"
+    );
+
+    let mut auth_marked = GatewayConfig::default();
+    auth_marked.provider_templates = vec![state()];
+    auth_marked
+        .providers
+        .push(bound(Some(KeyFailureKind::Authentication)));
+    assert!(
+        !eligible_template_ids(&auth_marked).contains(&"qf-no-key".to_string()),
+        "an authentication-marked key must not make the template eligible"
+    );
+
+    let mut quota_marked = GatewayConfig::default();
+    quota_marked.provider_templates = vec![state()];
+    quota_marked
+        .providers
+        .push(bound(Some(KeyFailureKind::Quota)));
+    assert!(
+        eligible_template_ids(&quota_marked).contains(&"qf-no-key".to_string()),
+        "a quota-marked key must keep the template eligible"
+    );
 }

@@ -532,6 +532,7 @@ describe("ProviderTemplateEditDialog 策略选择器", () => {
     expect(strategyOptionValues("template-edit-sync-strategy")).toEqual([
       "generic",
       "opencode_go",
+      "qianfan_token_plan",
     ]);
     expect(strategyOptionValues("template-edit-quota-strategy")).toEqual([
       "none",
@@ -540,6 +541,7 @@ describe("ProviderTemplateEditDialog 策略选择器", () => {
     ]);
     expect(strategyOptionValues("template-edit-error-strategy")).toEqual([
       "generic",
+      "qianfan_token_plan",
     ]);
 
     for (const testId of [
@@ -587,6 +589,39 @@ describe("ProviderTemplateEditDialog 策略选择器", () => {
         sync_strategy: "opencode_go",
         quota_strategy: "commandcode",
         error_strategy: "generic",
+      }),
+    );
+  });
+
+  it("initializes the Qianfan Token Plan strategies and persists them through onSave", async () => {
+    await i18n.changeLanguage("en");
+    const { onSave } = renderDialog({
+      template: {
+        ...baseTemplate,
+        sync_strategy: "qianfan_token_plan",
+        error_strategy: "qianfan_token_plan",
+      } as GatewayProviderTemplate,
+    });
+
+    const sync = screen.getByTestId(
+      "template-edit-sync-strategy",
+    ) as HTMLSelectElement;
+    const error = screen.getByTestId(
+      "template-edit-error-strategy",
+    ) as HTMLSelectElement;
+    expect(sync).toHaveValue("qianfan_token_plan");
+    expect(error).toHaveValue("qianfan_token_plan");
+    expect(sync.selectedOptions[0]?.textContent).toBe("Qianfan Token Plan");
+    expect(error.selectedOptions[0]?.textContent).toBe("Qianfan Token Plan");
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("template-edit-save-btn"));
+    });
+
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sync_strategy: "qianfan_token_plan",
+        error_strategy: "qianfan_token_plan",
       }),
     );
   });

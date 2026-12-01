@@ -1,9 +1,13 @@
 use super::*;
 use super::errors::{
-    classify_attempt_failure, error_envelope, extract_upstream_error_type, failure_reason,
-    is_standard_error_body, upstream_error_payload,
+    error_envelope, extract_upstream_error_code,
+    extract_upstream_error_type, failure_reason, is_standard_error_body, upstream_error_payload,
 };
 use super::http_io::json_response;
+use crate::ai_gateway::attempt_policy::{
+    classify_attempt_failure_with_code, is_retryable_with_code, key_failure_kind_with_code,
+    provider_error_strategy,
+};
 
 
 /// Per-request forwarding metadata used to write exactly one usage log row.
@@ -327,12 +331,18 @@ pub(super) async fn attempt_candidate(
             }
             // Quota-exhausted 429s count toward mapping health (Retryable) but
             // never requeue the same provider; plain rate-limit 429s stay
-            // Transient and are still retried.
-            let class = classify_attempt_failure(
+            // Transient and are still retried. A recognized Qianfan Token Plan
+            // code takes precedence over the status; every other provider keeps
+            // the generic classifier.
+            let error_code = extract_upstream_error_code(&response.body);
+            let strategy = provider_error_strategy(provider);
+            let class = classify_attempt_failure_with_code(
+                strategy,
                 response.status,
                 false,
                 response.parsed,
                 error_message.as_deref(),
+                error_code.as_deref(),
                 provider.pool_candidate.is_some(),
             );
             if class == FailureClass::ReturnToClient {
@@ -356,7 +366,8 @@ pub(super) async fn attempt_candidate(
                     log,
                 );
             }
-            let key_failure = key_failure_kind(response.status, error_message.as_deref());
+            let key_failure =
+                key_failure_kind_with_code(strategy, response.status, error_message.as_deref(), error_code.as_deref());
             // Only a prepared model-pool candidate can be candidate-scoped, and
             // the classifier never applies to an ordinary attempt.
             let error_type = extract_upstream_error_type(&response.body);
@@ -370,10 +381,12 @@ pub(super) async fn attempt_candidate(
             (
                 AttemptResult::Failure {
                     class,
-                    retryable: is_retryable_with_message(
+                    retryable: is_retryable_with_code(
+                        strategy,
                         class,
                         response.status,
                         error_message.as_deref(),
+                        error_code.as_deref(),
                     ),
                     transport: false,
                     reason: failure_reason(

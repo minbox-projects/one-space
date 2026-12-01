@@ -17,8 +17,16 @@ function boundTemplateId(provider: GatewayTemplateProviderRef): string | null {
 }
 
 
+/**
+ * Normalize a stored sync strategy to the closed set.
+ *
+ * `qianfan_token_plan` and `opencode_go` are recognized explicitly; a missing,
+ * unknown or legacy value stays `generic`.
+ */
 function normalizeTemplateSyncStrategy(value: unknown): GatewayTemplateSyncStrategy {
-  return value === "opencode_go" ? "opencode_go" : "generic";
+  if (value === "opencode_go") return "opencode_go";
+  if (value === "qianfan_token_plan") return "qianfan_token_plan";
+  return "generic";
 }
 
 
@@ -29,8 +37,14 @@ function normalizeTemplateQuotaStrategy(value: unknown): GatewayTemplateQuotaStr
 }
 
 
-function normalizeTemplateErrorStrategy(): GatewayTemplateErrorStrategy {
-  return "generic";
+/**
+ * Normalize a stored error strategy to the closed set.
+ *
+ * `qianfan_token_plan` is recognized explicitly; a missing or unknown value
+ * stays `generic`.
+ */
+function normalizeTemplateErrorStrategy(value: unknown): GatewayTemplateErrorStrategy {
+  return value === "qianfan_token_plan" ? "qianfan_token_plan" : "generic";
 }
 
 
@@ -64,7 +78,7 @@ export function resolveEffectiveTemplatePolicy(
   return {
     sync_strategy: normalizeTemplateSyncStrategy(view.template.sync_strategy),
     quota_strategy: normalizeTemplateQuotaStrategy(view.template.quota_strategy),
-    error_strategy: normalizeTemplateErrorStrategy(),
+    error_strategy: normalizeTemplateErrorStrategy(view.template.error_strategy),
   };
 }
 

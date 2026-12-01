@@ -25,9 +25,11 @@ pub(in crate::ai_gateway) use terminal::sync::apply_terminal_sync_with;
 
 use super::storage::{modify_config, read_config};
 use super::templates::{
-    apply_template_sync_from_body, effective_template, fetch_template_models,
-    template_sync_addition_notices, ProviderTemplateView,
+    apply_template_sync_from_body, effective_template, fetch_qianfan_token_plan_models_with,
+    fetch_template_models_url, fetch_template_models_with, template_sync_addition_notices,
+    template_models_client, template_sync_key, ProviderTemplateView,
 };
+use super::types_config::SyncStrategy;
 use serde_json::Value;
 
 /// Terminal tools that AI Gateway is allowed to write to.
@@ -194,11 +196,46 @@ pub(in crate::ai_gateway) async fn execute_template_sync_at_generation(
     template_id: &str,
     generation: u64,
 ) -> Result<TemplateSyncExecution, String> {
-    // Resolve the template and fetch its model list outside the configuration
-    // write lock: the lock is never held across an upstream network wait.
+    let client = template_models_client()?;
+    execute_template_sync_at_generation_with_transport(
+        app,
+        template_id,
+        generation,
+        move |url, token| {
+            let client = client.clone();
+            async move { fetch_template_models_url(&client, &url, token.as_deref()).await }
+        },
+    )
+    .await
+}
+
+/// The shared body of a generation-aware template sync. It resolves the
+/// template and, for the Qianfan Token Plan strategy only, the provider key
+/// before calling `fetch`, then dispatches to the authenticated Qianfan adapter
+/// or the credential-free generic adapter. `fetch` receives the bearer token for
+/// Qianfan URLs and `None` for every credential-free template, so the key is only
+/// ever attached to the canonical Qianfan endpoints and never enters an error.
+async fn execute_template_sync_at_generation_with_transport<F, Fut>(
+    app: Option<tauri::AppHandle>,
+    template_id: &str,
+    generation: u64,
+    mut fetch: F,
+) -> Result<TemplateSyncExecution, String>
+where
+    F: FnMut(String, Option<String>) -> Fut + Send,
+    Fut: core::future::Future<Output = Result<String, String>> + Send,
+{
+    // Resolve the template and its source credential, then fetch its model list
+    // outside the configuration write lock: the lock is never held across an
+    // upstream network wait.
     let initial = read_config()?;
     let template = effective_template(&initial, template_id)?;
-    let raw = fetch_template_models(&template).await?;
+    let raw = if template.sync_strategy == SyncStrategy::QianfanTokenPlan {
+        let key = template_sync_key(&initial, template_id)?;
+        fetch_qianfan_token_plan_models_with(&template, &key, fetch).await?
+    } else {
+        fetch_template_models_with(&template, move |url| fetch(url, None)).await?
+    };
     // The service-provider payload only decides which tools were previously
     // synced: a read failure degrades to an empty payload (refresh skipped)
     // instead of failing the template sync.
@@ -241,6 +278,24 @@ pub(in crate::ai_gateway) async fn execute_template_sync_at_generation(
         }
     }
     Ok(TemplateSyncExecution::Applied(view))
+}
+
+/// Test-only seam exposing the production sync path with an injected transport.
+/// It performs the same config read, template resolution, key resolution and
+/// adapter dispatch as [`execute_template_sync_at_generation`], so a behavior
+/// test can drive the Qianfan plan and metadata requests without a network.
+#[cfg(test)]
+pub(in crate::ai_gateway) async fn execute_template_sync_at_generation_with_fetch<F, Fut>(
+    app: Option<tauri::AppHandle>,
+    template_id: &str,
+    generation: u64,
+    fetch: F,
+) -> Result<TemplateSyncExecution, String>
+where
+    F: FnMut(String, Option<String>) -> Fut + Send,
+    Fut: core::future::Future<Output = Result<String, String>> + Send,
+{
+    execute_template_sync_at_generation_with_transport(app, template_id, generation, fetch).await
 }
 
 /// Refresh one template from its public source through the shared same-template

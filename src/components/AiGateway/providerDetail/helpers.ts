@@ -12,6 +12,7 @@ export const mappingInputClass =
 export const SYNC_STRATEGY_LABEL_KEYS: Record<GatewayTemplateSyncStrategy, string> = {
   generic: "aiGatewayTemplateSyncStrategyGeneric",
   opencode_go: "aiGatewayTemplateSyncStrategyOpencodeGo",
+  qianfan_token_plan: "aiGatewayTemplateSyncStrategyQianfanTokenPlan",
 };
 
 export const QUOTA_STRATEGY_LABEL_KEYS: Record<GatewayTemplateQuotaStrategy, string> = {
@@ -22,6 +23,7 @@ export const QUOTA_STRATEGY_LABEL_KEYS: Record<GatewayTemplateQuotaStrategy, str
 
 export const ERROR_STRATEGY_LABEL_KEYS: Record<GatewayTemplateErrorStrategy, string> = {
   generic: "aiGatewayTemplateErrorStrategyGeneric",
+  qianfan_token_plan: "aiGatewayTemplateErrorStrategyQianfanTokenPlan",
 };
 
 /** Stable identity for a mapping row's trimmed `(local_model, upstream_model)` key. */

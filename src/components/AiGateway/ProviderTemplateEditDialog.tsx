@@ -564,6 +564,12 @@ export function ProviderTemplateEditDialog({
                 <option value="opencode_go">
                   {t("aiGatewayTemplateSyncStrategyOpencodeGo", "OpenCode Go")}
                 </option>
+                <option value="qianfan_token_plan">
+                  {t(
+                    "aiGatewayTemplateSyncStrategyQianfanTokenPlan",
+                    "Qianfan Token Plan",
+                  )}
+                </option>
               </select>
             </div>
 
@@ -603,6 +609,12 @@ export function ProviderTemplateEditDialog({
               >
                 <option value="generic">
                   {t("aiGatewayTemplateErrorStrategyGeneric", "Generic")}
+                </option>
+                <option value="qianfan_token_plan">
+                  {t(
+                    "aiGatewayTemplateErrorStrategyQianfanTokenPlan",
+                    "Qianfan Token Plan",
+                  )}
                 </option>
               </select>
             </div>

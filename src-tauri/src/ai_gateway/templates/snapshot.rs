@@ -84,6 +84,7 @@ fn parse_protocol(raw: &str) -> Option<UpstreamProtocol> {
 fn parse_sync_strategy(raw: Option<&str>) -> SyncStrategy {
     match raw {
         Some("opencode_go") => SyncStrategy::OpencodeGo,
+        Some("qianfan_token_plan") => SyncStrategy::QianfanTokenPlan,
         _ => SyncStrategy::Generic,
     }
 }
@@ -98,10 +99,13 @@ fn parse_quota_strategy(raw: Option<&str>) -> QuotaStrategy {
     }
 }
 
-/// Tolerant read of a persisted error strategy: only `generic` exists today and
-/// anything else resolves to it.
-fn parse_error_strategy(_raw: Option<&str>) -> ErrorStrategy {
-    ErrorStrategy::Generic
+/// Tolerant read of a persisted error strategy: only the closed known values are
+/// honored and anything else (missing, unknown, legacy) resolves to `generic`.
+fn parse_error_strategy(raw: Option<&str>) -> ErrorStrategy {
+    match raw {
+        Some("qianfan_token_plan") => ErrorStrategy::QianfanTokenPlan,
+        _ => ErrorStrategy::Generic,
+    }
 }
 
 /// Tolerant read of a persisted transport strategy: only the closed known values

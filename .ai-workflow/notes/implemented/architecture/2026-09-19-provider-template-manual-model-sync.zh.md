@@ -40,3 +40,4 @@ Status: implemented
 - `MEMORY.md` 与权威导航索引在同一变更中描述精简后的模板形状、条件式手动同步、`enabled` 标志及其创建/传播效果、补全后的显示名规则、源优先的协议规则与完全手动的定价，生成的 `navigation.md` 视图已按该 JSON 刷新。
 - [AI Gateway Model Context Limits Are Declared Metadata](../feature/2026-10-22-ai-gateway-model-context-limits.md) 部分取代本记录的模板模型形状与远程同步合并事实：新增可选声明字段 `context_window` 及其严格归属规则，而精简目录、按模板手动同步、完全手动定价与退役决策继续有效。
 - 部分取代：[Template Model-List Sync Prefers Responses Endpoints](../bug-fix/2026-11-25-template-sync-prefers-responses.md) 仅在本记录的 `supported_endpoints` 偏好上部分取代它：`/responses` 现在优先于 `/chat/completions` 与 Messages 端点，而精简目录、整体替换清单、按模板手动同步、完全手动定价、启用标志与退役决策继续有效。
+- 取代更新：[Qianfan Token Plan Templates Sync Authenticated Plan Models and Classify Upstream Errors by Code](../feature/2026-12-01-qianfan-token-plan-integration.md) 部分取代本记录的内置目录与无凭据同步事实：新增两个千帆 Token Plan 个人版模板、`qianfan_token_plan` 同步与错误策略值以及认证式模板同步，而本记录的绑定校验、额度策略、命名、退役与手动定价决策继续有效。

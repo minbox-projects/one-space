@@ -47,13 +47,16 @@ pub enum TransportStrategy {
 /// fallback; `opencode_go` restricts a sync to model ids that the template
 /// explicitly declares as Chat Completions or Responses (or that a future
 /// source payload declares with a supported endpoint), never guessing a
-/// protocol for undeclared or Messages-only ids.
+/// protocol for undeclared or Messages-only ids; `qianfan_token_plan` reads a
+/// Qianfan Token Plan personal plan's model catalogue with a provider API key
+/// and joins it against the fixed Qianfan metadata catalogue.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncStrategy {
     #[default]
     Generic,
     OpencodeGo,
+    QianfanTokenPlan,
 }
 
 /// Quota/usage monitoring strategy declared by a provider template.
@@ -72,11 +75,16 @@ pub enum QuotaStrategy {
     OpencodeGo,
 }
 
-/// Error-handling strategy declared by a provider template. Only the existing
-/// generic classification exists in this release.
+/// Error-handling strategy declared by a provider template.
+///
+/// `generic` keeps the broad status/code classification; `qianfan_token_plan`
+/// classifies a Qianfan Token Plan upstream by its error code so a transient
+/// platform error or a subscription problem never permanently marks a key as an
+/// authentication failure or disables a model mapping.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorStrategy {
     #[default]
     Generic,
+    QianfanTokenPlan,
 }
