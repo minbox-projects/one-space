@@ -1,44 +1,21 @@
 use super::{ApiMeta, ApiOk};
-use std::collections::HashSet;
 use std::fs::{self};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(in crate::mcp_servers) static JOB_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-pub(in crate::mcp_servers) static RUNNING_JOB_KEYS: OnceLock<Mutex<HashSet<String>>> =
-    OnceLock::new();
 
 pub(in crate::mcp_servers) fn job_lock() -> &'static Mutex<()> {
     JOB_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-pub(in crate::mcp_servers) fn running_job_keys() -> &'static Mutex<HashSet<String>> {
-    RUNNING_JOB_KEYS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-pub(in crate::mcp_servers) struct JobKeyGuard {
-    key: String,
-}
-
-impl Drop for JobKeyGuard {
-    fn drop(&mut self) {
-        if let Ok(mut running) = running_job_keys().lock() {
-            running.remove(&self.key);
-        }
-    }
-}
+pub(in crate::mcp_servers) use crate::job_key::JobKeyGuard;
 
 pub(in crate::mcp_servers) fn acquire_job_key(
     key: impl Into<String>,
 ) -> Result<Option<JobKeyGuard>, String> {
-    let key = key.into();
-    let mut running = running_job_keys().lock().map_err(|e| e.to_string())?;
-    if running.contains(&key) {
-        return Ok(None);
-    }
-    running.insert(key.clone());
-    Ok(Some(JobKeyGuard { key }))
+    crate::job_key::acquire_job_key("mcp_servers", key)
 }
 
 pub(in crate::mcp_servers) fn now_ts() -> u64 {

@@ -17,6 +17,7 @@ pub mod dns_inspector;
 mod file_sharing;
 mod git;
 pub mod http_client;
+mod job_key;
 mod managed_assets;
 mod mcp_export;
 mod mcp_servers;
@@ -107,5 +108,8 @@ mod ble_lock_contract_tests;
 
 #[cfg(test)]
 mod atomic_file_behavior_tests;
+
+#[cfg(test)]
+mod job_key_behavior_tests;
 
 
