@@ -15,7 +15,7 @@ pub(super) use super::anthropic::{
 pub(super) use super::anthropic_sse::{AnthropicSseConverter, AnthropicSseObserver};
 pub(super) use super::attempt_policy::{
     all_unavailable_message, clear_ttl_expired_key_runtime_state, excluded_key_summary,
-    key_failure_kind, persist_key_runtime_state, record_provider_failure,
+    persist_key_runtime_state, record_provider_failure,
     record_provider_failure_if_absent, sanitize_provider_error_text, select_attempt_key,
     settle_failure, settle_key_failure, settle_key_probe_failure, settle_key_probe_success,
     settle_success, sync_key_runtime_marks, AttemptResult, KeyAuthFailedTransition,
@@ -37,10 +37,10 @@ pub(super) use super::reasoning::{
     PoolReasoningRequest,
 };
 pub(super) use super::selection::{
-    candidate_providers, classify_failure_with_message, clear_key_runtime_state,
+    candidate_providers, clear_key_runtime_state,
     default_retry_delay, default_retry_delay_with_base,
     find_probe_candidate_with_settings, is_quota_exceeded_message,
-    is_retryable_with_message, mark_key_failure, rearm_key_probe, resolve_model_for_protocol,
+    mark_key_failure, rearm_key_probe, resolve_model_for_protocol,
     resolve_session_id_with_custom, resolve_upstream_protocol, retry_header_delay, select_usable_key,
     session_affinity, try_acquire_probe_guard, weighted_candidates, FailureClass, ModelResolution,
     ProbeCandidate, ProbeGuard, SessionOrder,

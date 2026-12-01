@@ -246,30 +246,3 @@ pub(super) fn is_missing_historical_reasoning_rejection(status: u16, error_messa
         && lower.contains("].reasoning_content")
         && lower.contains("earlier assistant message")
 }
-
-/// Classify one failed attempt, recognizing request-local model-pool skips
-/// before the shared classifier runs: a retired upstream model's 410 Gone, a
-/// model-capacity 413 Payload Too Large, and the historical-reasoning rejection.
-///
-/// These failures are specific to the pool source that produced them: a retired
-/// or capacity-limited model says nothing about the upstream key or the mapping
-/// row's health. `Transient` makes the pool skip that candidate and continue
-/// with the next candidate or configured fallback without retrying it, backing
-/// off, marking a key, counting mapping health or cooling the candidate. Every
-/// ordinary non-pool attempt, including an ordinary 413, still reaches the
-/// shared classifier and returns its client error unchanged.
-pub(super) fn classify_attempt_failure(
-    status: u16,
-    network_error: bool,
-    body_parsed: bool,
-    error_message: Option<&str>,
-    pool_candidate: bool,
-) -> FailureClass {
-    if pool_candidate
-        && (matches!(status, 410 | 413)
-            || is_missing_historical_reasoning_rejection(status, error_message))
-    {
-        return FailureClass::Transient;
-    }
-    classify_failure_with_message(status, network_error, body_parsed, error_message)
-}
