@@ -7,15 +7,17 @@
 //! internal collaborator is mocked.
 
 use crate::ai_gateway::attempt_policy::{
-    all_unavailable_message, clear_ttl_expired_key_runtime_state, excluded_key_summary,
-    key_failure_kind, record_provider_failure, record_provider_failure_if_absent,
-    select_attempt_key, settle_key_failure, settle_key_probe_failure, settle_key_probe_success,
-    RequestHealth, RetryCandidate,
+    all_unavailable_message, clear_ttl_expired_key_runtime_state,
+    classify_attempt_failure_with_code, classify_failure_with_code, excluded_key_summary,
+    is_retryable_with_code, key_failure_kind, key_failure_kind_with_code,
+    record_provider_failure, record_provider_failure_if_absent, select_attempt_key,
+    settle_key_failure, settle_key_probe_failure, settle_key_probe_success, RequestHealth,
+    RetryCandidate,
 };
 use crate::ai_gateway::selection::{FailureClass, MappingTarget};
 use crate::ai_gateway::types_config::{
-    GatewayConfig, GatewayUpstreamProvider, KeyFailureKind, ModelMapping, UpstreamKey,
-    KEY_PROBE_COOLDOWN_SECS, KEY_QUOTA_MARK_TTL_SECS,
+    ErrorStrategy, GatewayConfig, GatewayUpstreamProvider, KeyFailureKind, ModelMapping,
+    UpstreamKey, KEY_PROBE_COOLDOWN_SECS, KEY_QUOTA_MARK_TTL_SECS,
 };
 use std::collections::HashSet;
 use std::time::Duration;
@@ -671,5 +673,212 @@ fn provider_failure_records_keep_one_entry_per_provider_with_the_latest_reason()
     assert_eq!(
         failures[2],
         ("C".to_string(), "no usable upstream key".to_string())
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Qianfan code-aware error classification (REQ-005 / AC-007 to AC-012)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn qianfan_internal_error_is_retryable_without_a_key_mark() {
+    let strategy = ErrorStrategy::QianfanTokenPlan;
+    let message = Some("internal error");
+    let code = Some("internal_error");
+    let class = classify_failure_with_code(strategy, 401, false, true, message, code);
+    assert_eq!(class, FailureClass::Retryable);
+    assert_eq!(
+        key_failure_kind_with_code(strategy, 401, message, code),
+        None,
+        "a transient platform error must not mark the key"
+    );
+    assert!(is_retryable_with_code(strategy, class, 401, message, code));
+}
+
+#[test]
+fn qianfan_subscription_codes_mark_the_key_quota_and_switch() {
+    let strategy = ErrorStrategy::QianfanTokenPlan;
+    let message = Some("no active subscription");
+    for (status, code) in [(401u16, "subscription_expired"), (403u16, "no_subscription")] {
+        let code = Some(code);
+        let class = classify_failure_with_code(strategy, status, false, true, message, code);
+        assert_eq!(class, FailureClass::Transient, "{code:?}");
+        assert_eq!(
+            key_failure_kind_with_code(strategy, status, message, code),
+            Some(KeyFailureKind::Quota),
+            "{code:?}"
+        );
+        assert!(
+            !is_retryable_with_code(strategy, class, status, message, code),
+            "{code:?}"
+        );
+    }
+}
+
+#[test]
+fn qianfan_unsupported_model_is_returned_without_a_mark() {
+    let strategy = ErrorStrategy::QianfanTokenPlan;
+    let message = Some("model not supported");
+    let code = Some("token_plan_person_model_not_supported");
+    let class = classify_failure_with_code(strategy, 403, false, true, message, code);
+    assert_eq!(class, FailureClass::ReturnToClient);
+    assert_eq!(key_failure_kind_with_code(strategy, 403, message, code), None);
+    assert!(!is_retryable_with_code(strategy, class, 403, message, code));
+}
+
+#[test]
+fn qianfan_quota_and_rate_limit_codes_are_distinguished() {
+    let strategy = ErrorStrategy::QianfanTokenPlan;
+    let status = 429;
+
+    let quota_message = Some("quota exceeded");
+    let quota = Some("token_quota_exceeded");
+    let quota_class =
+        classify_failure_with_code(strategy, status, false, true, quota_message, quota);
+    assert_eq!(quota_class, FailureClass::Retryable);
+    assert_eq!(
+        key_failure_kind_with_code(strategy, status, quota_message, quota),
+        Some(KeyFailureKind::Quota)
+    );
+    assert!(!is_retryable_with_code(
+        strategy, quota_class, status, quota_message, quota
+    ));
+
+    let rate_message = Some("rate limit exceeded");
+    let rate = Some("token_plan_person_rate_limit_exceeded");
+    let rate_class =
+        classify_failure_with_code(strategy, status, false, true, rate_message, rate);
+    assert_eq!(rate_class, FailureClass::Transient);
+    assert_eq!(
+        key_failure_kind_with_code(strategy, status, rate_message, rate),
+        None,
+        "a rate-limit code rotates without a persisted key mark"
+    );
+    assert!(is_retryable_with_code(
+        strategy, rate_class, status, rate_message, rate
+    ));
+}
+
+#[test]
+fn qianfan_authentication_codes_mark_only_the_key() {
+    let strategy = ErrorStrategy::QianfanTokenPlan;
+    let status = 401;
+    let message = Some("invalid token");
+    for code in [
+        "invalid_iam_token",
+        "token_plan_person_api_key_required",
+        "token_plan_person_api_key_not_allowed",
+    ] {
+        let code = Some(code);
+        let class = classify_failure_with_code(strategy, status, false, true, message, code);
+        assert_eq!(class, FailureClass::Transient, "{code:?}");
+        assert_eq!(
+            key_failure_kind_with_code(strategy, status, message, code),
+            Some(KeyFailureKind::Authentication),
+            "{code:?}"
+        );
+        assert!(
+            !is_retryable_with_code(strategy, class, status, message, code),
+            "{code:?}"
+        );
+    }
+}
+
+#[test]
+fn generic_and_unknown_codes_keep_the_existing_classifier() {
+    let generic = ErrorStrategy::Generic;
+    let message = Some("invalid api key");
+    let code = Some("internal_error");
+    let class = classify_failure_with_code(generic, 401, false, true, message, code);
+    assert_eq!(class, FailureClass::DisableImmediately);
+    assert_eq!(
+        key_failure_kind_with_code(generic, 401, message, code),
+        Some(KeyFailureKind::Authentication)
+    );
+    assert!(!is_retryable_with_code(generic, class, 401, message, code));
+
+    let qianfan = ErrorStrategy::QianfanTokenPlan;
+    let plain_403 = Some("Forbidden by region");
+    let unknown = Some("some_unknown_code");
+    let class = classify_failure_with_code(qianfan, 403, false, true, plain_403, unknown);
+    assert_eq!(class, FailureClass::DisableImmediately);
+    assert_eq!(
+        key_failure_kind_with_code(qianfan, 403, plain_403, unknown),
+        None,
+        "a bare 403 without credential text keeps the generic no-mark behavior"
+    );
+
+    let plain_rate = Some("rate limit exceeded");
+    let class = classify_failure_with_code(qianfan, 429, false, true, plain_rate, None);
+    assert_eq!(class, FailureClass::Transient);
+    assert_eq!(key_failure_kind_with_code(qianfan, 429, plain_rate, None), None);
+    assert!(is_retryable_with_code(qianfan, class, 429, plain_rate, None));
+}
+
+#[test]
+fn qianfan_pool_candidates_keep_pool_transients_and_code_rules() {
+    let strategy = ErrorStrategy::QianfanTokenPlan;
+
+    // A pool candidate keeps the 410 transient; outside the pool it returns to
+    // the client.
+    assert_eq!(
+        classify_attempt_failure_with_code(strategy, 410, false, true, None, None, true),
+        FailureClass::Transient
+    );
+    assert_eq!(
+        classify_attempt_failure_with_code(strategy, 410, false, true, None, None, false),
+        FailureClass::ReturnToClient
+    );
+
+    // Code rules still win for the selected candidates.
+    assert_eq!(
+        classify_attempt_failure_with_code(
+            strategy,
+            401,
+            false,
+            true,
+            Some("internal error"),
+            Some("internal_error"),
+            true,
+        ),
+        FailureClass::Retryable
+    );
+    assert_eq!(
+        classify_attempt_failure_with_code(
+            strategy,
+            403,
+            false,
+            true,
+            Some("no active subscription"),
+            Some("no_subscription"),
+            true,
+        ),
+        FailureClass::Transient
+    );
+    assert_eq!(
+        classify_attempt_failure_with_code(
+            strategy,
+            403,
+            false,
+            true,
+            Some("model not supported"),
+            Some("token_plan_person_model_not_supported"),
+            true,
+        ),
+        FailureClass::ReturnToClient
+    );
+
+    // The generic strategy is unchanged by pool membership.
+    assert_eq!(
+        classify_attempt_failure_with_code(
+            ErrorStrategy::Generic,
+            401,
+            false,
+            true,
+            Some("invalid api key"),
+            None,
+            true,
+        ),
+        FailureClass::DisableImmediately
     );
 }

@@ -76,6 +76,14 @@ pub(super) use super::reasoning;
 
 pub(in crate::ai_gateway) use attempts::{AttemptLog, ForwardCapture};
 pub(in crate::ai_gateway) use errors::format_network_error_reason;
+/// Pool-attempt predicate shared with [`super::attempt_policy`]; the underlying
+/// helper stays private to this module.
+pub(in crate::ai_gateway) fn is_missing_historical_reasoning_rejection(
+    status: u16,
+    error_message: Option<&str>,
+) -> bool {
+    errors::is_missing_historical_reasoning_rejection(status, error_message)
+}
 pub(in crate::ai_gateway) use events::{
     emit_config_updated, emit_key_auth_failed, emit_mapping_auto_disabled,
 };

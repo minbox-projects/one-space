@@ -54,6 +54,23 @@ pub(super) fn extract_upstream_error_type(body: &[u8]) -> Option<String> {
         })
 }
 
+/// Extract the structured upstream `error.code` string, if any. An absent,
+/// non-string, blank or non-JSON value yields `None`; the returned code is
+/// trimmed so a code-aware strategy can match it exactly.
+pub(in crate::ai_gateway) fn extract_upstream_error_code(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(|error| error.get("code"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+}
+
 /// The standard envelope for a non-standard upstream 4xx body.
 /// The message names the upstream status and carries only the readable body
 /// text, never credentials or request headers.

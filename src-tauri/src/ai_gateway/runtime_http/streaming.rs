@@ -4,12 +4,16 @@ use super::attempts::{
     is_sse_response_chunk, AttemptedSourceKey,
 };
 use super::errors::{
-    all_unavailable_payload_for_path, classify_attempt_failure, error_envelope,
-    extract_upstream_error_type, failure_reason, format_transport_error, is_standard_error_body,
-    upstream_error_payload,
+    all_unavailable_payload_for_path, error_envelope,
+    extract_upstream_error_code, extract_upstream_error_type, failure_reason,
+    format_transport_error, is_standard_error_body, upstream_error_payload,
 };
 use super::http_io::{json_response, write_response, write_stream_headers};
 use super::routing::protocol_for_path;
+use crate::ai_gateway::attempt_policy::{
+    classify_attempt_failure_with_code, is_retryable_with_code, key_failure_kind_with_code,
+    provider_error_strategy,
+};
 use std::sync::atomic::AtomicBool;
 
 /// Whether the upstream stream has already emitted its own terminal outcome
@@ -483,11 +487,15 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                     &extract_upstream_error_text(&bytes).unwrap_or_default(),
                     provider,
                 );
-                let class = classify_attempt_failure(
+                let error_code = extract_upstream_error_code(&bytes);
+                let strategy = provider_error_strategy(provider);
+                let class = classify_attempt_failure_with_code(
+                    strategy,
                     status,
                     false,
                     parsed,
                     error_message.as_deref(),
+                    error_code.as_deref(),
                     provider.pool_candidate.is_some(),
                 );
                 if class == FailureClass::ReturnToClient {
@@ -543,8 +551,19 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                 // Quota-exhausted 429s count toward health but never requeue
                 // the same provider; compute before `error_message` is moved
                 // into the attempt log.
-                let retryable = is_retryable_with_message(class, status, error_message.as_deref());
-                let key_failure = key_failure_kind(status, error_message.as_deref());
+                let retryable = is_retryable_with_code(
+                    strategy,
+                    class,
+                    status,
+                    error_message.as_deref(),
+                    error_code.as_deref(),
+                );
+                let key_failure = key_failure_kind_with_code(
+                    strategy,
+                    status,
+                    error_message.as_deref(),
+                    error_code.as_deref(),
+                );
                 let bare_rotation = status == 429 && key_failure.is_none();
                 let error_type = extract_upstream_error_type(&bytes);
                 let pool_scope = provider.pool_candidate.is_some()
