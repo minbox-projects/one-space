@@ -944,16 +944,29 @@ export interface GatewayProviderTemplateModel {
 }
 
 
-/** Model-synchronization strategy a provider template declares (closed set). */
-export type GatewayTemplateSyncStrategy = "generic" | "opencode_go";
+/**
+ * Model-synchronization strategy a provider template declares (closed set).
+ *
+ * `generic` and `opencode_go` read an unauthenticated model catalog.
+ * `qianfan_token_plan` reads the authenticated Qianfan personal plan list and
+ * joins it with the fixed metadata catalog, so it must resolve a usable
+ * provider key before it can sync.
+ */
+export type GatewayTemplateSyncStrategy = "generic" | "opencode_go" | "qianfan_token_plan";
 
 
 /** Quota/usage monitoring strategy a provider template declares (closed set). */
 export type GatewayTemplateQuotaStrategy = "none" | "commandcode" | "opencode_go";
 
 
-/** Error-handling strategy a provider template declares (closed set). */
-export type GatewayTemplateErrorStrategy = "generic";
+/**
+ * Error-handling strategy a provider template declares (closed set).
+ *
+ * `generic` classifies failures from status codes alone.
+ * `qianfan_token_plan` additionally classifies the upstream error code so a
+ * transient or subscription error never permanently marks a key or a mapping.
+ */
+export type GatewayTemplateErrorStrategy = "generic" | "qianfan_token_plan";
 
 
 /**

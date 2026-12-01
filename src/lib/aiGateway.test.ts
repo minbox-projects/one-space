@@ -2556,6 +2556,23 @@ describe("AI Gateway 模板策略 DTO 与有效策略解析", () => {
     expect(isProviderTemplateBindingBroken([], { template_id: "x" })).toBe(true);
     expect(isProviderTemplateBindingBroken([], null)).toBe(false);
   });
+
+  it("解析千帆 Token Plan 模板的同步与错误策略", () => {
+    const view = policyTemplateView({
+      id: "tpl-qf",
+      sync_strategy: "qianfan_token_plan",
+      error_strategy: "qianfan_token_plan",
+      quota_strategy: "none",
+    });
+
+    expect(
+      resolveEffectiveTemplatePolicy([view], { template_id: "tpl-qf" }),
+    ).toEqual({
+      sync_strategy: "qianfan_token_plan",
+      quota_strategy: "none",
+      error_strategy: "qianfan_token_plan",
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
