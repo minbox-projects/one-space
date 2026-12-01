@@ -274,7 +274,7 @@ pub(in crate::app_store) fn apply_provider_id_map_to_plain_json_file(
         return Ok(false);
     }
     let next = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    StorageEngine::atomic_write(path, &next)?;
+    crate::atomic_write_string(path, &next)?;
     Ok(true)
 }
 

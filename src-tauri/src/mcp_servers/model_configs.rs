@@ -1,5 +1,5 @@
 use super::{
-    atomic_write, get_antigravity_mcp_path, get_claude_mcp_path, get_codex_mcp_path,
+    get_antigravity_mcp_path, get_claude_mcp_path, get_codex_mcp_path,
     get_opencode_mcp_compat_path, get_opencode_mcp_primary_path,
     get_workspace_antigravity_mcp_path, get_workspace_claude_mcp_path,
     get_workspace_codex_mcp_path, get_workspace_opencode_mcp_path, parse_codex_mcp_servers,
@@ -399,7 +399,7 @@ pub(in crate::mcp_servers) fn apply_workspace_codex_servers(
         }
     }
 
-    atomic_write(&path, &doc.to_string())
+    crate::atomic_write_string(&path, &doc.to_string())
 }
 
 pub(in crate::mcp_servers) fn apply_workspace_opencode_servers(
@@ -495,7 +495,7 @@ pub(in crate::mcp_servers) fn apply_codex_switch(
         }
     }
 
-    atomic_write(&path, &doc.to_string())
+    crate::atomic_write_string(&path, &doc.to_string())
 }
 
 pub(in crate::mcp_servers) fn apply_opencode_switch(

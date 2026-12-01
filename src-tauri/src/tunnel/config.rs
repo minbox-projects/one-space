@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
-use crate::app_runtime::atomic_write_string;
+use crate::atomic_write_string;
 use crate::config::get_app_dir;
 use super::types::{TunnelConfig, TunnelMode, TunnelProtocol};
 

@@ -4,6 +4,7 @@ mod ai_sessions;
 mod ai_workflow_profiles;
 mod ai_gateway;
 mod app_store;
+mod atomic_file;
 mod backup;
 pub mod ble_lock;
 mod claude_profiles;
@@ -50,10 +51,11 @@ pub(crate) use app_runtime::lock_test_home_env;
 pub use app_runtime::run;
 #[cfg(test)] pub(crate) use app_runtime::set_git_command_override;
 pub(crate) use app_runtime::{
-    atomic_write_string, get_data_dir, get_git_command,
+    get_data_dir, get_git_command,
     get_hostname, get_ssh_hosts,
     open_path_with_system,
 };
+pub(crate) use atomic_file::write_string_atomic as atomic_write_string;
 // Usage statistics, request logs and retention commands. Each one is also
 // registered in `app_runtime::run_app`'s `generate_handler!`.
 pub use ai_gateway::{
@@ -101,5 +103,8 @@ pub use webhook_catcher::{
 #[cfg(test)]
 #[path = "ble_lock/tests.rs"]
 mod ble_lock_contract_tests;
+
+#[cfg(test)]
+mod atomic_file_behavior_tests;
 
 

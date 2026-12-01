@@ -1,23 +1,8 @@
 #[cfg(test)]
-use super::AiProvider;
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::Path;
+use std::fs;
 
-pub(in crate::ai_env) fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-    }
-    let temp_path = path.with_extension("tmp");
-    let mut file = File::create(&temp_path).map_err(|e| e.to_string())?;
-    file.write_all(content.as_bytes())
-        .map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    fs::rename(&temp_path, path).map_err(|e| e.to_string())?;
-    Ok(())
-}
+#[cfg(test)]
+use super::AiProvider;
 
 /// Test-only; production CLI configuration is written by the app-store
 /// provider projection.
@@ -43,7 +28,7 @@ pub fn remove_ai_environment(provider: AiProvider) -> Result<(), String> {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| "OpenCode provider_key is required".to_string())?;
         providers.remove(target_id);
-        atomic_write(
+        crate::atomic_write_string(
             &settings_path,
             &serde_json::to_string_pretty(&settings).unwrap(),
         )?;
@@ -269,7 +254,7 @@ pub async fn apply_ai_environment(provider: AiProvider) -> Result<(), String> {
                     env.remove("CLAUDE_CODE_EFFORT_LEVEL");
                 }
             }
-            atomic_write(
+            crate::atomic_write_string(
                 &settings_path,
                 &serde_json::to_string_pretty(&settings).unwrap(),
             )?;
@@ -288,7 +273,7 @@ pub async fn apply_ai_environment(provider: AiProvider) -> Result<(), String> {
                 "OPENAI_API_KEY".to_string(),
                 serde_json::Value::String(provider.api_key),
             );
-            atomic_write(&auth_path, &serde_json::to_string_pretty(&auth).unwrap())?;
+            crate::atomic_write_string(&auth_path, &serde_json::to_string_pretty(&auth).unwrap())?;
             let config_path = codex_dir.join("config.toml");
             let mut toml_str = String::new();
             if config_path.exists() {
@@ -379,7 +364,7 @@ pub async fn apply_ai_environment(provider: AiProvider) -> Result<(), String> {
                 doc.remove("sandbox_mode");
             }
 
-            atomic_write(&config_path, &doc.to_string())?;
+            crate::atomic_write_string(&config_path, &doc.to_string())?;
         }
         "antigravity" => {
             let antigravity_dir = home_dir.join(".gemini").join("antigravity-cli");
@@ -499,7 +484,7 @@ pub async fn apply_ai_environment(provider: AiProvider) -> Result<(), String> {
             }
 
             if !settings.is_empty() {
-                atomic_write(
+                crate::atomic_write_string(
                     &settings_path,
                     &serde_json::to_string_pretty(&settings).unwrap(),
                 )?;
@@ -691,7 +676,7 @@ pub async fn apply_ai_environment(provider: AiProvider) -> Result<(), String> {
                 }
                 providers.insert(target_id.to_string(), full_provider_json);
             }
-            atomic_write(
+            crate::atomic_write_string(
                 &settings_path,
                 &serde_json::to_string_pretty(&settings).unwrap(),
             )?;

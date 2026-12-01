@@ -6,6 +6,7 @@ mod storage;
 mod tests;
 mod types;
 
+#[cfg(test)]
 pub(in crate::ai_env) use environment_apply::*;
 
 pub use commands::*;

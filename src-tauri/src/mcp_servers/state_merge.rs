@@ -1,5 +1,5 @@
 use super::{
-    atomic_write, build_model_switch_state, decrypt_sensitive_data, display_name_from_key,
+    build_model_switch_state, decrypt_sensitive_data, display_name_from_key,
     encrypt_sensitive_data, get_legacy_mcp_servers_path, get_mcp_servers_path,
     load_local_install_state, model_keysets, read_local_model_configs, save_local_install_state,
     LocalModelConfigs, MCPLocalInstallState, MCPModel, MCPModelSwitchState, MCPServer,
@@ -284,7 +284,7 @@ pub(in crate::mcp_servers) fn save_state(state: &MCPServersState) -> Result<(), 
     }
 
     let content = serde_json::to_string_pretty(&encrypted_state).unwrap();
-    atomic_write(&path, &content)?;
+    crate::atomic_write_string(&path, &content)?;
 
     let legacy_path = get_legacy_mcp_servers_path()?;
     if legacy_path.exists() {

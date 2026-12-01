@@ -2,28 +2,9 @@ use super::{MCPServer, MCPServerTransport};
 use chrono::Utc;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::Path;
 use toml_edit::{self, DocumentMut, Item};
-
-/// 原子写入文件
-pub(in crate::mcp_servers) fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-
-    let temp_path = path.with_extension("tmp");
-    let mut file = File::create(&temp_path).map_err(|e| e.to_string())?;
-    file.write_all(content.as_bytes())
-        .map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    drop(file);
-
-    fs::rename(&temp_path, path).map_err(|e| e.to_string())?;
-
-    Ok(())
-}
 
 pub(in crate::mcp_servers) fn read_json_root(path: &Path) -> Result<Map<String, Value>, String> {
     if !path.exists() {
@@ -47,7 +28,7 @@ pub(in crate::mcp_servers) fn write_json_root(
 ) -> Result<(), String> {
     let content =
         serde_json::to_string_pretty(&Value::Object(root.clone())).map_err(|e| e.to_string())?;
-    atomic_write(path, &content)
+    crate::atomic_write_string(path, &content)
 }
 
 pub(in crate::mcp_servers) fn set_json_mcp_entry(

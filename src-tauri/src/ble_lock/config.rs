@@ -268,23 +268,7 @@ impl BleLockConfigStore {
         config.validate()?;
         let json = serde_json::to_string_pretty(config)
             .map_err(|e| BleLockError::invalid_config(format!("serialize ble_lock.json: {e}")))?;
-        atomic_write(&self.path(), &json)
-    }
-}
-
-fn atomic_write(path: &Path, content: &str) -> Result<(), BleLockError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| BleLockError::invalid_config(e.to_string()))?;
-    }
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    fs::write(&tmp, content).map_err(|e| BleLockError::invalid_config(e.to_string()))?;
-    match fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(BleLockError::invalid_config(e.to_string()))
-        }
+        crate::atomic_write_string(&self.path(), &json)
+            .map_err(BleLockError::invalid_config)
     }
 }
