@@ -1,6 +1,5 @@
 use super::{bool_true, now_ts};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -15,39 +14,17 @@ pub(in crate::subagents) const CODEX_ONESPACE_MANAGED_KEY: &str = "onespace_mana
 pub(in crate::subagents) const CODEX_ONESPACE_DIR_KEY: &str = "onespace_dir";
 
 pub(in crate::subagents) static JOB_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-pub(in crate::subagents) static RUNNING_JOB_KEYS: OnceLock<Mutex<HashSet<String>>> =
-    OnceLock::new();
 
 pub(in crate::subagents) fn job_lock() -> &'static Mutex<()> {
     JOB_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-pub(in crate::subagents) fn running_job_keys() -> &'static Mutex<HashSet<String>> {
-    RUNNING_JOB_KEYS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-pub(in crate::subagents) struct JobKeyGuard {
-    key: String,
-}
-
-impl Drop for JobKeyGuard {
-    fn drop(&mut self) {
-        if let Ok(mut running) = running_job_keys().lock() {
-            running.remove(&self.key);
-        }
-    }
-}
+pub(in crate::subagents) use crate::job_key::JobKeyGuard;
 
 pub(in crate::subagents) fn acquire_job_key(
     key: impl Into<String>,
 ) -> Result<Option<JobKeyGuard>, String> {
-    let key = key.into();
-    let mut running = running_job_keys().lock().map_err(|e| e.to_string())?;
-    if running.contains(&key) {
-        return Ok(None);
-    }
-    running.insert(key.clone());
-    Ok(Some(JobKeyGuard { key }))
+    crate::job_key::acquire_job_key("subagents", key)
 }
 
 pub(in crate::subagents) fn default_install_scope() -> String {

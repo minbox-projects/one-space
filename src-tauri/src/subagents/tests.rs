@@ -696,6 +696,28 @@ fn subagents_local_cache_base_root_follows_profile_app_dir() {
 }
 
 #[test]
+fn job_key_guard_blocks_duplicate_and_releases_on_drop() {
+    let key = format!("test-job-key:{}", uuid::Uuid::new_v4());
+
+    let first = acquire_job_key(key.clone())
+        .expect("first acquire must not fail")
+        .expect("first acquire must obtain the job key");
+    let duplicate = acquire_job_key(key.clone()).expect("duplicate acquire must not fail");
+    assert!(
+        duplicate.is_none(),
+        "a second acquire must be rejected while the first guard is held"
+    );
+
+    drop(first);
+
+    let third = acquire_job_key(key).expect("third acquire must not fail");
+    assert!(
+        third.is_some(),
+        "a later acquire must succeed after the first guard is dropped"
+    );
+}
+
+#[test]
 fn sync_local_imports_local_agent_directories_and_markdown_files() {
     with_temp_home("sync-local", |home| {
         let _guard = crate::config::test_home::TestHomeGuard::set(home);

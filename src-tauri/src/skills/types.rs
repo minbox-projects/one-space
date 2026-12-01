@@ -1,6 +1,5 @@
 use super::{now_ts, record_project_root};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -14,38 +13,17 @@ pub(in crate::skills) const INSTALL_SCOPE_GLOBAL: &str = "global";
 pub(in crate::skills) const INSTALL_SCOPE_PROJECT: &str = "project";
 
 pub(in crate::skills) static JOB_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-pub(in crate::skills) static RUNNING_JOB_KEYS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 pub(in crate::skills) fn job_lock() -> &'static Mutex<()> {
     JOB_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-pub(in crate::skills) fn running_job_keys() -> &'static Mutex<HashSet<String>> {
-    RUNNING_JOB_KEYS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-pub(in crate::skills) struct JobKeyGuard {
-    key: String,
-}
-
-impl Drop for JobKeyGuard {
-    fn drop(&mut self) {
-        if let Ok(mut running) = running_job_keys().lock() {
-            running.remove(&self.key);
-        }
-    }
-}
+pub(in crate::skills) use crate::job_key::JobKeyGuard;
 
 pub(in crate::skills) fn acquire_job_key(
     key: impl Into<String>,
 ) -> Result<Option<JobKeyGuard>, String> {
-    let key = key.into();
-    let mut running = running_job_keys().lock().map_err(|e| e.to_string())?;
-    if running.contains(&key) {
-        return Ok(None);
-    }
-    running.insert(key.clone());
-    Ok(Some(JobKeyGuard { key }))
+    crate::job_key::acquire_job_key("skills", key)
 }
 
 pub(in crate::skills) fn default_install_scope() -> String {
