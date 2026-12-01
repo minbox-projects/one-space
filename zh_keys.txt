@@ -273,6 +273,8 @@ aiGatewayServiceStopFailed
 aiGatewayServiceStopped
 aiGatewaySettingsPartialSaved
 aiGatewaySettingsSaved
+aiGatewayStreamIdleTimeoutDesc
+aiGatewayStreamIdleTimeoutLabel
 aiGatewayTemplateAddProvider
 aiGatewayTemplateApiKeyLabel
 aiGatewayTemplateApiKeyRequired

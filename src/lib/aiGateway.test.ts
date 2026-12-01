@@ -309,6 +309,7 @@ describe("normalizeGatewaySettings 统一网络代理后的字段收敛", () => 
       require_api_key_for_lan: false,
       connect_timeout_secs: 20,
       read_timeout_secs: 90,
+      stream_idle_timeout_secs: 300,
       request_budget_secs: 240,
       max_retries_per_provider: 5,
       retry_base_delay_ms: 1500,
@@ -322,6 +323,21 @@ describe("normalizeGatewaySettings 统一网络代理后的字段收敛", () => 
       quota_cache_ttl_secs: 30,
       debug_logging: true,
     });
+  });
+
+  it("AC-006: 缺少 stream_idle_timeout_secs 的遗留配置归一化为 300", () => {
+    const legacySettings = {
+      bind_address: "127.0.0.1",
+      connect_timeout_secs: 10,
+      read_timeout_secs: 60,
+      debug_logging: false,
+    } as unknown as Partial<GatewaySettings>;
+
+    expect(legacySettings).not.toHaveProperty("stream_idle_timeout_secs");
+
+    const normalized = normalizeGatewaySettings(legacySettings);
+
+    expect(normalized).toHaveProperty("stream_idle_timeout_secs", 300);
   });
 
   it("缺失或仅携带遗留 proxy_url 时回退全部默认值", () => {
