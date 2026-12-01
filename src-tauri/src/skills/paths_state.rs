@@ -1,21 +1,14 @@
 use super::{
-    record_scope, replace_dir_atomic, ApiMeta, ApiOk, RepositoryRecord, SkillsLocalState,
-    SkillsState, SkillsSyncState, GLOBAL_SKILL_MODEL, IGNORE_NAMES, INSTALL_SCOPE_GLOBAL,
-    INSTALL_SCOPE_PROJECT,
+    record_scope, replace_dir_atomic, RepositoryRecord, SkillsLocalState, SkillsState,
+    SkillsSyncState, GLOBAL_SKILL_MODEL, IGNORE_NAMES, INSTALL_SCOPE_GLOBAL, INSTALL_SCOPE_PROJECT,
 };
 use crate::config::{self};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(in crate::skills) fn now_ts() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
+pub(in crate::skills) use crate::api_contract::{api_ok, now_ts};
 
 pub(in crate::skills) fn skills_root() -> Result<PathBuf, String> {
     let p = crate::get_data_dir()?.join("data").join("skills");
@@ -459,13 +452,3 @@ pub(in crate::skills) fn save_sync_state(state: &SkillsSyncState) -> Result<(), 
     write_json(&sync_state_path()?, state)
 }
 
-pub(in crate::skills) fn api_ok<T: Serialize>(data: T, revision: u64) -> Result<ApiOk<T>, String> {
-    Ok(ApiOk {
-        ok: true,
-        data,
-        meta: ApiMeta {
-            revision,
-            ts: now_ts(),
-        },
-    })
-}

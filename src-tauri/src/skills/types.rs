@@ -247,18 +247,9 @@ pub struct SkillsSyncState {
     pub catalog: Vec<CatalogSkill>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ApiMeta {
-    pub revision: u64,
-    pub ts: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ApiOk<T> {
-    pub ok: bool,
-    pub data: T,
-    pub meta: ApiMeta,
-}
+// Re-exported at this path so in-crate callers and the envelope shape test keep
+// resolving the shared envelope through the domain module.
+pub use crate::api_contract::ApiOk;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct InstallInput {

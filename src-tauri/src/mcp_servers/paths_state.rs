@@ -1,8 +1,8 @@
-use super::{ApiMeta, ApiOk};
 use std::fs::{self};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(in crate::mcp_servers) use crate::api_contract::now_ts;
 
 pub(in crate::mcp_servers) static JOB_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -16,24 +16,6 @@ pub(in crate::mcp_servers) fn acquire_job_key(
     key: impl Into<String>,
 ) -> Result<Option<JobKeyGuard>, String> {
     crate::job_key::acquire_job_key("mcp_servers", key)
-}
-
-pub(in crate::mcp_servers) fn now_ts() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-pub(in crate::mcp_servers) fn api_ok<T>(data: T) -> Result<ApiOk<T>, String> {
-    Ok(ApiOk {
-        ok: true,
-        data,
-        meta: ApiMeta {
-            revision: 0,
-            ts: now_ts(),
-        },
-    })
 }
 
 pub(in crate::mcp_servers) fn get_mcp_servers_path() -> Result<PathBuf, String> {

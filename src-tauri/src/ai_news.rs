@@ -1,3 +1,4 @@
+use crate::api_contract::{api_ok, now_ts};
 use crate::{atomic_write_string, config, messages};
 use chrono::{DateTime, Utc};
 use quick_xml::escape::resolve_predefined_entity;
@@ -10,7 +11,11 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+
+// Re-exported at this path so in-crate callers and the envelope shape test keep
+// resolving the shared envelope through this module.
+pub use crate::api_contract::ApiOk;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct AiNewsItem {
@@ -53,19 +58,6 @@ pub struct AiNewsSyncState {
     pub provider_states: Vec<AiNewsProviderSyncState>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ApiMeta {
-    pub revision: u64,
-    pub ts: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ApiOk<T> {
-    pub ok: bool,
-    pub data: T,
-    pub meta: ApiMeta,
-}
-
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 struct AiNewsStore {
     pub revision: u64,
@@ -88,24 +80,6 @@ struct RssEntry {
     pub_date: String,
     guid: String,
     categories: Vec<String>,
-}
-
-fn now_ts() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn api_ok<T: Serialize>(data: T, revision: u64) -> Result<ApiOk<T>, String> {
-    Ok(ApiOk {
-        ok: true,
-        data,
-        meta: ApiMeta {
-            revision,
-            ts: now_ts(),
-        },
-    })
 }
 
 fn news_root() -> Result<PathBuf, String> {

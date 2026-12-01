@@ -3,6 +3,7 @@ mod ai_news;
 mod ai_sessions;
 mod ai_workflow_profiles;
 mod ai_gateway;
+mod api_contract;
 mod app_store;
 mod atomic_file;
 mod backup;
@@ -111,5 +112,8 @@ mod atomic_file_behavior_tests;
 
 #[cfg(test)]
 mod job_key_behavior_tests;
+
+#[cfg(test)]
+mod api_contract_behavior_tests;
 
 

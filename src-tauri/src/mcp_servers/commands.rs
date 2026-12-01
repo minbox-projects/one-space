@@ -1,5 +1,5 @@
 use super::{
-    acquire_job_key, api_ok, apply_model_switch, compare_semver_like, enabled_by_any_model,
+    acquire_job_key, apply_model_switch, compare_semver_like, enabled_by_any_model,
     ensure_server_config_keys, fetch_npm_latest_version, job_lock, load_state,
     load_state_with_local_sync, load_updates_state, model_keysets, now_ts, parse_server_npm_spec,
     refresh_local_install_state_from_cli, save_state, save_updates_state, slugify_server_name,
@@ -7,6 +7,7 @@ use super::{
     MCPModelSwitchState, MCPServer, MCPServersState, MCPUpdateInfo, MCPUpdateStatus,
     MCPUpdatesState,
 };
+use crate::api_contract::api_ok;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -289,14 +290,14 @@ pub(in crate::mcp_servers) async fn run_mcp_updates_check_async(
 #[tauri::command]
 pub fn mcp_updates_status_get() -> Result<ApiOk<MCPUpdatesState>, String> {
     let state = load_updates_state()?;
-    api_ok(state)
+    api_ok(state, 0)
 }
 
 #[tauri::command]
 pub fn mcp_updates_check_background() -> Result<ApiOk<bool>, String> {
     let job = match acquire_job_key("mcp_updates_check")? {
         Some(v) => v,
-        None => return api_ok(false),
+        None => return api_ok(false, 0),
     };
 
     {
@@ -330,7 +331,7 @@ pub fn mcp_updates_check_background() -> Result<ApiOk<bool>, String> {
         })();
     });
 
-    api_ok(true)
+    api_ok(true, 0)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -352,7 +353,7 @@ pub async fn mcp_update_apply(
                 .into_iter()
                 .find(|item| item.server_id == input.server_id)
                 .ok_or("update already running and no cached item found")?;
-            return api_ok(fallback);
+            return api_ok(fallback, 0);
         }
     };
 
@@ -431,7 +432,7 @@ pub async fn mcp_update_apply(
         save_updates_state(&updates)?;
     }
 
-    api_ok(info)
+    api_ok(info, 0)
 }
 
 
