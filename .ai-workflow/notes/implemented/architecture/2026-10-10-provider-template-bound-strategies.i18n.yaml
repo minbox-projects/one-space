@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 # ai-workflow notes pairing --project <project-root> --write .ai-workflow/notes/implemented/architecture/2026-10-10-provider-template-bound-strategies.md
-2026-10-10-provider-template-bound-strategies.md: 7869639a2d3e21c714423ea6f0b18df3d5b38c07
-2026-10-10-provider-template-bound-strategies.zh.md: e86a2086e9655d07b4254af1adbbb6b85546cf4a
+2026-10-10-provider-template-bound-strategies.md: 2cff44dccd27b9274d3c7efe3ba0aa99f8169f26
+2026-10-10-provider-template-bound-strategies.zh.md: 97d7e506ac96c967f8d0780c098d6bd0d6fb6cdd
