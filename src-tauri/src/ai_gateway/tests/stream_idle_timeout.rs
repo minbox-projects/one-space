@@ -278,3 +278,66 @@ async fn streaming_header_wait_is_bounded_by_the_read_timeout() {
         "the stored failure reason must name the header wait: {reason}"
     );
 }
+
+/// AC-007: a genuine mid-stream transport failure stores the underlying
+/// reqwest cause together with its generic body-read message. The assertion
+/// targets the recorded attempt, not the relayed client bytes.
+#[tokio::test]
+async fn mid_stream_failure_records_the_transport_cause() {
+    let _home = isolated_temp_home("stream-idle-cause");
+    let upstream_url = spawn_loopback_upstream(UpstreamMode::SlowSse).await;
+    let provider = seed_provider(&upstream_url);
+    let settings = settings(5, 1);
+
+    let (_text, attempts) = stream_text(&provider, &settings).await;
+
+    assert_eq!(
+        attempts.len(),
+        1,
+        "the mid-stream failure must record exactly one attempt"
+    );
+    assert_eq!(
+        attempts[0].result,
+        UsageResult::Failure,
+        "the silent upstream must fail the attempt"
+    );
+    let recorded = attempts[0].error_message.as_deref().unwrap_or("");
+    assert!(
+        recorded.contains("error decoding response body"),
+        "the stored reason must keep the reqwest top-level text: {recorded}"
+    );
+    assert!(
+        recorded.contains("operation timed out"),
+        "the stored reason must carry the underlying transport cause: {recorded}"
+    );
+}
+
+/// AC-008: a mid-stream failure keeps the unchanged client contract: exactly
+/// one upstream_stream_error fragment, no [DONE] and one 502 failure attempt.
+#[tokio::test]
+async fn mid_stream_failure_keeps_the_client_error_contract() {
+    let _home = isolated_temp_home("stream-idle-client-contract");
+    let upstream_url = spawn_loopback_upstream(UpstreamMode::SlowSse).await;
+    let provider = seed_provider(&upstream_url);
+    let settings = settings(5, 1);
+
+    let (text, attempts) = stream_text(&provider, &settings).await;
+    let (_status_line, body) = raw_http_status_and_body(&text);
+
+    assert_eq!(
+        body.matches("upstream_stream_error").count(),
+        1,
+        "the client must receive exactly one upstream_stream_error fragment: {body}"
+    );
+    assert!(
+        !body.contains("[DONE]"),
+        "a failed stream must not send [DONE]: {body}"
+    );
+    assert_eq!(
+        attempts.len(),
+        1,
+        "a post-byte failure must not be retried"
+    );
+    assert_eq!(attempts[0].status, 502);
+    assert_eq!(attempts[0].result, UsageResult::Failure);
+}

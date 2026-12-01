@@ -155,6 +155,44 @@ pub(in crate::ai_gateway) fn format_network_error_reason(error: &str) -> String 
     format!("network error: {detail} ({error})")
 }
 
+/// Render a transport failure together with the chain of causes beneath it.
+///
+/// `reqwest::Error` displays only its outermost description, so a body-read
+/// failure reads as a generic decode error and hides what actually happened
+/// (an idle timeout, a reset connection). The rendered text keeps that
+/// top-level description and each deeper cause that adds new text, so a stored
+/// failure reason names the real transport cause. Repeated text is dropped and
+/// the whole rendering is length bounded, so a deep or echoing source chain
+/// cannot bloat the stored reason.
+pub(super) fn format_transport_error(error: &reqwest::Error) -> String {
+    const MAX_CHARS: usize = 400;
+    const MAX_CAUSES: usize = 6;
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        let text = cause.to_string();
+        let text = text.trim();
+        // Skip blank and already-rendered text: a cause that repeats an
+        // earlier link adds no information to the reason.
+        if !text.is_empty() && !parts.iter().any(|part| part.contains(text)) {
+            parts.push(text.to_string());
+            if parts.len() >= MAX_CAUSES {
+                break;
+            }
+        }
+        current = cause.source();
+    }
+
+    let joined = parts.join(": ");
+    if joined.chars().count() <= MAX_CHARS {
+        return joined;
+    }
+    let mut bounded: String = joined.chars().take(MAX_CHARS).collect();
+    bounded.push('…');
+    bounded
+}
+
 pub(super) fn failure_reason(status: u16, body_parsed: bool, error_message: Option<&str>) -> String {
     let base = if body_parsed {
         format!("HTTP {status}")

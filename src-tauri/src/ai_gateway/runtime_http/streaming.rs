@@ -5,7 +5,8 @@ use super::attempts::{
 };
 use super::errors::{
     all_unavailable_payload_for_path, classify_attempt_failure, error_envelope,
-    extract_upstream_error_type, failure_reason, is_standard_error_body, upstream_error_payload,
+    extract_upstream_error_type, failure_reason, format_transport_error, is_standard_error_body,
+    upstream_error_payload,
 };
 use super::http_io::{json_response, write_response, write_stream_headers};
 use super::routing::protocol_for_path;
@@ -866,8 +867,10 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                             }
                             Some(Err(error)) => {
                                 output_timing.finish_at(Instant::now());
-                                stream_error =
-                                    Some(format!("stream failed after first byte: {error}"));
+                                stream_error = Some(format!(
+                                    "stream failed after first byte: {}",
+                                    format_transport_error(&error)
+                                ));
                                 continue;
                             }
                             None => {
@@ -1148,7 +1151,10 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                 }
                 Some(Err(error)) => {
                     last_failure_status = Some(0);
-                    let reason = format!("stream failed before first byte: {error}");
+                    let reason = format!(
+                        "stream failed before first byte: {}",
+                        format_transport_error(&error)
+                    );
                     attempts.push(build_attempt_log(
                         provider,
                         protocol,
