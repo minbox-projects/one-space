@@ -13,6 +13,10 @@ pub const DEFAULT_READ_TIMEOUT_SECS: u32 = 60;
 pub const MIN_READ_TIMEOUT_SECS: u32 = 5;
 pub const MAX_READ_TIMEOUT_SECS: u32 = 3600;
 
+pub const DEFAULT_STREAM_IDLE_TIMEOUT_SECS: u32 = 300;
+pub const MIN_STREAM_IDLE_TIMEOUT_SECS: u32 = 10;
+pub const MAX_STREAM_IDLE_TIMEOUT_SECS: u32 = 3600;
+
 pub const DEFAULT_REQUEST_BUDGET_SECS: u32 = 120;
 pub const MIN_REQUEST_BUDGET_SECS: u32 = 10;
 pub const MAX_REQUEST_BUDGET_SECS: u32 = 7200;
@@ -57,6 +61,9 @@ pub(in crate::ai_gateway) fn default_connect_timeout_secs() -> u32 {
 }
 pub(in crate::ai_gateway) fn default_read_timeout_secs() -> u32 {
     DEFAULT_READ_TIMEOUT_SECS
+}
+pub(in crate::ai_gateway) fn default_stream_idle_timeout_secs() -> u32 {
+    DEFAULT_STREAM_IDLE_TIMEOUT_SECS
 }
 pub(in crate::ai_gateway) fn default_request_budget_secs() -> u32 {
     DEFAULT_REQUEST_BUDGET_SECS
@@ -103,6 +110,8 @@ pub struct GatewaySettings {
     pub connect_timeout_secs: u32,
     #[serde(default = "default_read_timeout_secs")]
     pub read_timeout_secs: u32,
+    #[serde(default = "default_stream_idle_timeout_secs")]
+    pub stream_idle_timeout_secs: u32,
     #[serde(default = "default_request_budget_secs")]
     pub request_budget_secs: u32,
     #[serde(default = "default_max_retries_per_provider")]
@@ -141,6 +150,7 @@ impl Default for GatewaySettings {
             require_api_key_for_lan: true,
             connect_timeout_secs: DEFAULT_CONNECT_TIMEOUT_SECS,
             read_timeout_secs: DEFAULT_READ_TIMEOUT_SECS,
+            stream_idle_timeout_secs: DEFAULT_STREAM_IDLE_TIMEOUT_SECS,
             request_budget_secs: DEFAULT_REQUEST_BUDGET_SECS,
             max_retries_per_provider: DEFAULT_MAX_RETRIES_PER_PROVIDER,
             retry_base_delay_ms: DEFAULT_RETRY_BASE_DELAY_MS,
@@ -188,6 +198,13 @@ pub fn validate_gateway_settings(settings: &GatewaySettings) -> Result<(), Strin
     if !(MIN_READ_TIMEOUT_SECS..=MAX_READ_TIMEOUT_SECS).contains(&settings.read_timeout_secs) {
         return Err(format!(
             "read timeout must be between {MIN_READ_TIMEOUT_SECS} and {MAX_READ_TIMEOUT_SECS} seconds"
+        ));
+    }
+    if !(MIN_STREAM_IDLE_TIMEOUT_SECS..=MAX_STREAM_IDLE_TIMEOUT_SECS)
+        .contains(&settings.stream_idle_timeout_secs)
+    {
+        return Err(format!(
+            "stream idle timeout must be between {MIN_STREAM_IDLE_TIMEOUT_SECS} and {MAX_STREAM_IDLE_TIMEOUT_SECS} seconds"
         ));
     }
     if !(MIN_REQUEST_BUDGET_SECS..=MAX_REQUEST_BUDGET_SECS).contains(&settings.request_budget_secs) {
