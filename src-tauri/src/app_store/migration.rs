@@ -656,7 +656,7 @@ where
         StorageEngine::write_json(path, &blob)?;
     } else {
         let serialized = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-        StorageEngine::atomic_write(path, &serialized)?;
+        crate::atomic_write_string(path, &serialized)?;
     }
     Ok(true)
 }

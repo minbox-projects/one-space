@@ -9,7 +9,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 pub(in crate::ai_gateway) fn config_path() -> Result<PathBuf, String> {
@@ -476,19 +477,18 @@ fn persisted_model_pools(path: &Path) -> Vec<ModelPool> {
     }
 }
 
-/// Encrypt the entire configuration and write it atomically through a unique
-/// temp file plus rename so a partial write can never corrupt the on-disk
-/// state. Every write stamps the current schema version so an older file can
-/// never be re-written without it, and the published normalized value becomes
-/// the new read-cache entry. After a successful publication, scheduler entries
-/// of provider ids removed by this write are pruned; a failed write prunes
+/// Encrypt the entire configuration and publish it through the durable
+/// atomic-write helper so a partial write can never corrupt the on-disk state.
+/// Every write stamps the current schema version so an older file can never be
+/// re-written without it, and the published normalized value becomes the new
+/// read-cache entry. After a successful publication, scheduler entries of
+/// provider ids removed by this write are pruned; a failed write prunes
 /// nothing.
 pub(in crate::ai_gateway) fn write_config(config: &GatewayConfig) -> Result<(), String> {
     let path = config_path()?;
     let before_ids = persisted_provider_ids(&path);
     let before_pools = persisted_model_pools(&path);
-    let tmp = unique_config_temp_path(&path);
-    let published = write_config_through_temp(config, &path, &tmp)?;
+    let published = write_config_through_temp(config, &path)?;
     prune_removed_providers(&before_ids, &published);
     // Pool scheduler/cooldown entries owned by pools or candidates this write
     // removed are pruned only after a successful publication.
@@ -505,30 +505,13 @@ pub(in crate::ai_gateway) fn write_config(config: &GatewayConfig) -> Result<(), 
 /// failing permanently.
 static CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Monotonic suffix that keeps every serialized write's temporary file unique.
-static CONFIG_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// A temporary path in the configuration directory that no other write can
-/// pick: the process id plus a process-monotonic sequence keeps concurrent
-/// writers from colliding on one temp file.
-fn unique_config_temp_path(path: &Path) -> PathBuf {
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| CONFIG_FILE.to_string());
-    let sequence = CONFIG_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(format!("{file_name}.{}.{sequence}.tmp", std::process::id()))
-}
-
-/// Canonicalize, encrypt and atomically publish `config` at `path` through the
-/// caller-owned temporary file `tmp`, returning the normalized value that
-/// actually landed on disk (the read cache stores this, not the caller's
-/// pre-normalization input). The caller owns temp-path uniqueness and, when
-/// serializing writers, the write lock.
+/// Canonicalize, encrypt and atomically publish `config` at `path`, returning
+/// the normalized value that actually landed on disk (the read cache stores
+/// this, not the caller's pre-normalization input). The caller owns the write
+/// lock when serializing writers.
 fn write_config_through_temp(
     config: &GatewayConfig,
     path: &Path,
-    tmp: &Path,
 ) -> Result<GatewayConfig, String> {
     let mut next = config.clone();
     normalize_stored_config(&mut next);
@@ -537,8 +520,7 @@ fn write_config_through_temp(
     let json = serde_json::to_string(&next).map_err(|e| e.to_string())?;
     let password = crate::crypto::get_or_init_master_password()?;
     let encrypted = crate::crypto::encrypt(&json, &password)?;
-    fs::write(tmp, encrypted).map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())?;
+    crate::atomic_write_bytes(path, encrypted.as_bytes())?;
     migrate_legacy_files();
     // Scheduler pruning is the caller's responsibility once this publication
     // succeeds, so it can diff the previously persisted provider ids against
@@ -550,8 +532,8 @@ fn write_config_through_temp(
 ///
 /// `mutate` runs under the process-global write lock and receives the current
 /// configuration. It returns `(changed, value)`: the mutated configuration is
-/// persisted only when `changed` is true, through a per-write unique temp file,
-/// and `value` is handed back to the caller. An in-lock legacy migration counts
+/// persisted only when `changed` is true, through the durable atomic write
+/// helper, and `value` is handed back to the caller. An in-lock legacy migration counts
 /// as an actual state change, so a legacy file is always migrated, stamped and
 /// atomically rewritten even when the mutation reports no change. A writer
 /// panic poisons the lock but the next call recovers through the poisoned
@@ -578,8 +560,7 @@ pub(in crate::ai_gateway) fn modify_config<T>(
     let before_pools = config.model_pools.clone();
     let (changed, value) = mutate(&mut config)?;
     if changed || needs_migration {
-        let tmp = unique_config_temp_path(&path);
-        let published = write_config_through_temp(&config, &path, &tmp)?;
+        let published = write_config_through_temp(&config, &path)?;
         prune_removed_providers(&before_ids, &published);
         prune_removed_pools(&before_pools, &published.model_pools);
         store_cached_config(&path, &published);

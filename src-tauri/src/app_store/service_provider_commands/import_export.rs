@@ -8,7 +8,7 @@ use crate::app_store::{
     normalize_service_provider_ids, now_ts, process_sync_queue, provider_import_key,
     save_service_providers_internal, ApiErr, ApiMeta, ApiOk, ProviderImportDecision,
     ProviderImportPreviewItem, ProvidersImportPreview, ServiceProviderRecord,
-    ServiceProvidersState, StorageEngine, PROVIDERS_EXPORT_VERSION,
+    ServiceProvidersState, PROVIDERS_EXPORT_VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -38,7 +38,7 @@ pub fn service_providers_export(output_path: String) -> Result<ApiOk<Value>, Api
     } else {
         expanded_output_path
     };
-    StorageEngine::atomic_write(&final_output_path, &content)
+    crate::atomic_write_string(&final_output_path, &content)
         .map_err(|e| api_error("io_error", e))?;
     api_ok(
         json!({

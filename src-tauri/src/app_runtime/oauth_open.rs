@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use tauri_plugin_opener::OpenerExt;
 
@@ -88,27 +86,6 @@ pub(crate) fn open_path_with_system(path: &str) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
-}
-
-pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp_path = temp_write_path(path);
-    let mut file = File::create(&tmp_path).map_err(|e| e.to_string())?;
-    file.write_all(bytes).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    fs::rename(&tmp_path, path).map_err(|e| e.to_string())
-}
-
-pub(crate) fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
-    atomic_write_bytes(path, content.as_bytes())
-}
-
-pub(crate) fn temp_write_path(path: &Path) -> PathBuf {
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    PathBuf::from(tmp)
 }
 
 pub(super) fn validate_external_url(url: &str) -> Result<reqwest::Url, String> {

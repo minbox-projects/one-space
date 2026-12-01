@@ -43,12 +43,7 @@ pub fn save_watchlist(items: &[SslWatchItem]) -> Result<(), String> {
     let path = get_watchlist_path()?;
     let json_bytes = serde_json::to_vec_pretty(items)
         .map_err(|e| format!("Failed to serialize watchlist: {}", e))?;
-
-    let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, json_bytes)
-        .map_err(|e| format!("Failed to write tmp watchlist file: {}", e))?;
-    fs::rename(&tmp_path, &path)
-        .map_err(|e| format!("Failed to rename watchlist file: {}", e))?;
+    crate::atomic_write_bytes(&path, &json_bytes)?;
     Ok(())
 }
 

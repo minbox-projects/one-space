@@ -3,7 +3,7 @@ use super::{
     launcher_to_legacy, load_launcher_state, merge_launcher_items, next_launcher_pin_order,
     normalize_app_target, normalize_launcher_pin_order, now_ts, resolve_app_icon_data_url,
     run_migration_impl, sanitize_launcher_record, save_launcher_state, sort_launcher_items,
-    try_open_application, ApiErr, ApiMeta, ApiOk, LauncherItemInput, LauncherRecord, StorageEngine,
+    try_open_application, ApiErr, ApiMeta, ApiOk, LauncherItemInput, LauncherRecord,
     LAUNCHER_EXPORT_VERSION,
 };
 use serde_json::{json, Value};
@@ -352,7 +352,7 @@ pub fn launcher_export(
 
     let content = serde_json::to_string_pretty(&payload)
         .map_err(|e| api_error("serialize_error", e.to_string()))?;
-    StorageEngine::atomic_write(Path::new(&output_path), &content)
+    crate::atomic_write_string(Path::new(&output_path), &content)
         .map_err(|e| api_error("io_error", e))?;
 
     api_ok(

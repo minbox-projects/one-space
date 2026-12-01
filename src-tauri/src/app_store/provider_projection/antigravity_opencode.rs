@@ -1,7 +1,7 @@
 use crate::app_store::{
     api_key_has_value, provider_env_managed, read_json_object, render_claude,
     render_claude_reset_to_unmanaged, render_codex, render_codex_reset_to_unmanaged,
-    ServiceProviderRecord, StorageEngine,
+    ServiceProviderRecord,
 };
 use serde_json::{Map, Value};
 use std::fs::{self};
@@ -267,7 +267,7 @@ pub(in crate::app_store) fn apply_projection(
 ) -> Result<(), String> {
     let renders = render_projection(provider)?;
     for (path, content) in renders {
-        StorageEngine::atomic_write(&path, &content)?;
+        crate::atomic_write_string(&path, &content)?;
     }
     Ok(())
 }
@@ -321,7 +321,7 @@ pub(in crate::app_store) fn apply_opencode_remove_projection(
 ) -> Result<(), String> {
     let renders = render_opencode_remove(provider)?;
     for (path, content) in renders {
-        StorageEngine::atomic_write(&path, &content)?;
+        crate::atomic_write_string(&path, &content)?;
     }
     Ok(())
 }

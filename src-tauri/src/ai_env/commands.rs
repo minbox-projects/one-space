@@ -1,4 +1,3 @@
-use super::atomic_write;
 use std::fs::{self};
 
 #[tauri::command]
@@ -57,6 +56,6 @@ pub fn skip_claude_onboarding_login() -> Result<(), String> {
     );
     let content = serde_json::to_string_pretty(&serde_json::Value::Object(root))
         .map_err(|e| e.to_string())?;
-    atomic_write(&claude_main_path, &content)?;
+    crate::atomic_write_string(&claude_main_path, &content)?;
     Ok(())
 }

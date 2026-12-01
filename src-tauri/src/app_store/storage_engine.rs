@@ -4,13 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::MutexGuard;
-
-static ATOMIC_WRITE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct CanonicalStateWriteLease {
     // Closing the file releases the OS lock before the thread mutex is released.
@@ -208,33 +204,6 @@ impl StorageEngine {
         Ok(p)
     }
 
-    pub(in crate::app_store) fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let temp = path.with_extension(format!(
-            "tmp-{}-{}",
-            std::process::id(),
-            ATOMIC_WRITE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .map_err(|e| e.to_string())?;
-        let result = (|| {
-            file.write_all(content.as_bytes())
-                .map_err(|e| e.to_string())?;
-            file.sync_all().map_err(|e| e.to_string())?;
-            drop(file);
-            fs::rename(&temp, path).map_err(|e| e.to_string())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        result
-    }
-
     pub(in crate::app_store) fn read_json<T: for<'de> Deserialize<'de> + Default>(
         path: &Path,
     ) -> Result<T, String> {
@@ -253,7 +222,7 @@ impl StorageEngine {
         value: &T,
     ) -> Result<(), String> {
         let content = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-        Self::atomic_write(path, &content)
+        crate::atomic_write_string(path, &content)
     }
 
     pub(in crate::app_store) fn load_schema() -> Result<SchemaMeta, String> {

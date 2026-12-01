@@ -180,13 +180,8 @@ fn read_store(path: &Path) -> Result<MessageStore, String> {
 }
 
 fn write_store(path: &Path, store: &MessageStore) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let content = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::atomic_write_bytes(path, content.as_bytes())
 }
 
 fn sort_messages(messages: &mut [MessageRecord]) {

@@ -1,6 +1,6 @@
 use super::{
     apply_antigravity_switch, apply_claude_switch, apply_codex_switch, apply_opencode_switch,
-    atomic_write, get_local_install_state_path, get_updates_state_path, MCPLocalInstallState,
+    get_local_install_state_path, get_updates_state_path, MCPLocalInstallState,
     MCPModel, MCPModelSwitchState, MCPServer, MCPServerTransport, MCPUpdatesState, ModelKeysets,
 };
 use serde_json::Value;
@@ -49,7 +49,7 @@ pub(in crate::mcp_servers) fn save_local_install_state(
 ) -> Result<(), String> {
     let path = get_local_install_state_path()?;
     let content = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    atomic_write(&path, &content)
+    crate::atomic_write_string(&path, &content)
 }
 
 pub(in crate::mcp_servers) fn load_updates_state() -> Result<MCPUpdatesState, String> {
@@ -77,7 +77,7 @@ pub(in crate::mcp_servers) fn load_updates_state() -> Result<MCPUpdatesState, St
 pub(in crate::mcp_servers) fn save_updates_state(state: &MCPUpdatesState) -> Result<(), String> {
     let path = get_updates_state_path()?;
     let content = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    atomic_write(&path, &content)
+    crate::atomic_write_string(&path, &content)
 }
 
 #[derive(Debug, Clone)]

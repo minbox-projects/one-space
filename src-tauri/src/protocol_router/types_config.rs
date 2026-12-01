@@ -228,9 +228,7 @@ pub(in crate::protocol_router) fn write_config(
     normalize_config(&mut next);
     next.routes.clear();
     let content = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::atomic_write_bytes(&path, content.as_bytes())
 }
 
 pub(in crate::protocol_router) fn normalize_config(config: &mut ProtocolRouterConfig) {
@@ -477,9 +475,7 @@ pub(in crate::protocol_router) fn read_stats() -> Result<ProtocolRouterStats, St
 pub(in crate::protocol_router) fn write_stats(stats: &ProtocolRouterStats) -> Result<(), String> {
     let path = stats_path()?;
     let content = serde_json::to_string_pretty(stats).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::atomic_write_bytes(&path, content.as_bytes())
 }
 
 pub(crate) fn remap_service_provider_route_stats(
