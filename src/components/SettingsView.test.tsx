@@ -432,6 +432,33 @@ describe("SettingsView", () => {
     expect(commands).not.toContain("protocol_router_save_config");
   });
 
+  it("AC-006: normalizes a missing stream idle timeout to 300 and saves 600", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsView initialTab="ai-gateway" onBack={() => {}} />);
+
+    // The mocked ai_gateway_get_config settings object deliberately omits
+    // stream_idle_timeout_secs, so the rendered value must be the normalized 300.
+    const input = await screen.findByLabelText("Stream idle timeout (seconds)");
+    expect(input).toHaveValue(300);
+
+    await user.clear(input);
+    await user.type(input, "600");
+    await user.click(
+      screen.getByRole("button", { name: /Save Settings|保存设置/ }),
+    );
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "ai_gateway_save_settings",
+        expect.objectContaining({
+          settings: expect.objectContaining({
+            stream_idle_timeout_secs: 600,
+          }),
+        }),
+      ),
+    );
+  });
+
   it("保留天数 0 或 400 被拒绝并显示可操作错误，1 与 365 保存成功", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SettingsView initialTab="ai-gateway" onBack={() => {}} />);

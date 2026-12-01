@@ -49,6 +49,7 @@ export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   require_api_key_for_lan: true,
   connect_timeout_secs: 10,
   read_timeout_secs: 60,
+  stream_idle_timeout_secs: 300,
   request_budget_secs: 120,
   max_retries_per_provider: 3,
   retry_base_delay_ms: 1000,
@@ -90,6 +91,9 @@ export function normalizeGatewaySettings(
     read_timeout_secs: Number.isFinite(settings.read_timeout_secs)
       ? Number(settings.read_timeout_secs)
       : DEFAULT_GATEWAY_SETTINGS.read_timeout_secs,
+    stream_idle_timeout_secs: Number.isFinite(settings.stream_idle_timeout_secs)
+      ? Number(settings.stream_idle_timeout_secs)
+      : DEFAULT_GATEWAY_SETTINGS.stream_idle_timeout_secs,
     request_budget_secs: Number.isFinite(settings.request_budget_secs)
       ? Number(settings.request_budget_secs)
       : DEFAULT_GATEWAY_SETTINGS.request_budget_secs,

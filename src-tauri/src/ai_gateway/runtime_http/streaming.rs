@@ -5,7 +5,8 @@ use super::attempts::{
 };
 use super::errors::{
     all_unavailable_payload_for_path, classify_attempt_failure, error_envelope,
-    extract_upstream_error_type, failure_reason, is_standard_error_body, upstream_error_payload,
+    extract_upstream_error_type, failure_reason, format_transport_error, is_standard_error_body,
+    upstream_error_payload,
 };
 use super::http_io::{json_response, write_response, write_stream_headers};
 use super::routing::protocol_for_path;
@@ -48,6 +49,35 @@ pub(in crate::ai_gateway) async fn attempt_streaming<W: AsyncWrite + Unpin>(
     probe: Option<&ProbeCandidate>,
     attempts: &mut Vec<AttemptLog>,
 ) -> Result<ForwardCapture, String> {
+    attempt_streaming_with_settings(
+        writer,
+        ordered,
+        path,
+        body,
+        requested,
+        client_headers,
+        suppress_transport_failures,
+        probe,
+        attempts,
+        &GatewaySettings::default(),
+    )
+    .await
+}
+
+/// The direct streaming seam with the caller supplying the effective settings.
+#[cfg(test)]
+pub(in crate::ai_gateway) async fn attempt_streaming_with_settings<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    ordered: &[GatewayUpstreamProvider],
+    path: &str,
+    body: &[u8],
+    requested: Option<&str>,
+    client_headers: &HashMap<String, String>,
+    suppress_transport_failures: bool,
+    probe: Option<&ProbeCandidate>,
+    attempts: &mut Vec<AttemptLog>,
+    settings: &GatewaySettings,
+) -> Result<ForwardCapture, String> {
     // The direct seam is never attached to a live downstream client, so its
     // write gate stays open and completion is not signalled to a caller.
     let suppress_writes = AtomicBool::new(false);
@@ -63,7 +93,7 @@ pub(in crate::ai_gateway) async fn attempt_streaming<W: AsyncWrite + Unpin>(
         probe,
         attempts,
         &[],
-        &GatewaySettings::default(),
+        settings,
         &suppress_writes,
         &upstream_completed,
     )
@@ -837,8 +867,10 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                             }
                             Some(Err(error)) => {
                                 output_timing.finish_at(Instant::now());
-                                stream_error =
-                                    Some(format!("stream failed after first byte: {error}"));
+                                stream_error = Some(format!(
+                                    "stream failed after first byte: {}",
+                                    format_transport_error(&error)
+                                ));
                                 continue;
                             }
                             None => {
@@ -1119,7 +1151,10 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                 }
                 Some(Err(error)) => {
                     last_failure_status = Some(0);
-                    let reason = format!("stream failed before first byte: {error}");
+                    let reason = format!(
+                        "stream failed before first byte: {}",
+                        format_transport_error(&error)
+                    );
                     attempts.push(build_attempt_log(
                         provider,
                         protocol,

@@ -31,16 +31,42 @@ struct ClientConfigKey {
     proxy_generation: u64,
 }
 
+/// The fixed transport slot a request uses. Streaming and non-streaming traffic
+/// keep separate cached clients so alternating requests never rebuild either
+/// transport, while each keeps its own effective read budget.
+#[derive(Clone, Copy)]
+enum ClientSlot {
+    NonStreaming,
+    Streaming,
+}
+
 /// Return one shared client for the current global proxy generation. A request
 /// admitted under a new generation never reuses the previous transport; a
 /// preparation failure is returned instead of falling back to a direct client.
-fn get_shared_client(settings: &super::GatewaySettings) -> Result<Arc<Client>, String> {
-    static CACHED_CLIENT: OnceLock<RwLock<Option<(ClientConfigKey, Arc<Client>)>>> = OnceLock::new();
-    let cache = CACHED_CLIENT.get_or_init(|| RwLock::new(None));
+///
+/// The slot only selects which effective read timeout the client is built with:
+/// non-streaming requests use `read_timeout_secs`, streaming requests use the
+/// dedicated `stream_idle_timeout_secs` that bounds the gap between body reads.
+fn get_shared_client(
+    settings: &super::GatewaySettings,
+    slot: ClientSlot,
+) -> Result<Arc<Client>, String> {
+    static NON_STREAMING_CLIENT: OnceLock<RwLock<Option<(ClientConfigKey, Arc<Client>)>>> =
+        OnceLock::new();
+    static STREAMING_CLIENT: OnceLock<RwLock<Option<(ClientConfigKey, Arc<Client>)>>> =
+        OnceLock::new();
+    let cache = match slot {
+        ClientSlot::NonStreaming => NON_STREAMING_CLIENT.get_or_init(|| RwLock::new(None)),
+        ClientSlot::Streaming => STREAMING_CLIENT.get_or_init(|| RwLock::new(None)),
+    };
+    let read_timeout_secs = match slot {
+        ClientSlot::NonStreaming => settings.read_timeout_secs,
+        ClientSlot::Streaming => settings.stream_idle_timeout_secs,
+    };
     let snapshot = super::current_proxy_snapshot();
     let current_key = ClientConfigKey {
         connect_timeout_secs: settings.connect_timeout_secs,
-        read_timeout_secs: settings.read_timeout_secs,
+        read_timeout_secs,
         proxy_generation: snapshot.generation,
     };
 
@@ -261,7 +287,16 @@ async fn build_request(
             )
         }
         TransportStrategy::Direct => (
-            get_shared_client(settings)?.as_ref().clone(),
+            get_shared_client(
+                settings,
+                if stream {
+                    ClientSlot::Streaming
+                } else {
+                    ClientSlot::NonStreaming
+                },
+            )?
+            .as_ref()
+            .clone(),
             join_url(&provider.base_url, upstream_path),
             None,
             None,
@@ -430,7 +465,29 @@ pub(in crate::ai_gateway) async fn open_streaming_response_with_protocol(
         settings,
     )
     .await?;
-    let response = request.send().await.map_err(|e| e.to_string())?;
+    let send = request.send();
+    let response = if provider.transport == TransportStrategy::Direct {
+        // The stream budget bounds the gap between body reads after the headers
+        // arrive. The wait for those first response bytes keeps the ordinary
+        // read timeout so a silent upstream cannot hold the request for the
+        // whole idle budget.
+        match tokio::time::timeout(
+            Duration::from_secs(settings.read_timeout_secs as u64),
+            send,
+        )
+        .await
+        {
+            Ok(result) => result.map_err(|error| error.to_string())?,
+            Err(_) => {
+                return Err(format!(
+                    "upstream response headers timed out after {}s",
+                    settings.read_timeout_secs
+                ))
+            }
+        }
+    } else {
+        send.await.map_err(|error| error.to_string())?
+    };
     Ok(UpstreamStreamResponse { response, lease })
 }
 

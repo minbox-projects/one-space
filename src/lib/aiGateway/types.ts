@@ -214,6 +214,7 @@ export interface GatewaySettings {
 
   connect_timeout_secs: number;
   read_timeout_secs: number;
+  stream_idle_timeout_secs: number;
   request_budget_secs: number;
   max_retries_per_provider: number;
   retry_base_delay_ms: number;

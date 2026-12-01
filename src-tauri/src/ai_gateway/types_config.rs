@@ -134,5 +134,65 @@ mod tests {
         assert_eq!(config.settings.request_budget_secs, 120);
         assert_eq!(config.settings.enable_cors, true);
     }
+
+    #[test]
+    fn test_legacy_settings_json_defaults_stream_idle_timeout() {
+        let legacy_settings_json = r#"{
+            "bind_address": "127.0.0.1",
+            "enable_cors": true,
+            "require_api_key_for_lan": true,
+            "connect_timeout_secs": 10,
+            "read_timeout_secs": 60,
+            "request_budget_secs": 120
+        }"#;
+
+        let settings: GatewaySettings = serde_json::from_str(legacy_settings_json)
+            .expect("deserialize settings without stream_idle_timeout_secs");
+        let reserialized = serde_json::to_value(&settings).expect("serialize settings");
+        let expected = serde_json::json!(300);
+
+        assert_eq!(
+            reserialized.get("stream_idle_timeout_secs"),
+            Some(&expected),
+            "legacy settings must serialize an effective stream idle timeout of 300 seconds"
+        );
+    }
+
+    #[test]
+    fn test_gateway_settings_stream_idle_timeout_bounds() {
+        let at_lower_bound: GatewaySettings = serde_json::from_value(serde_json::json!({
+            "stream_idle_timeout_secs": 10
+        }))
+        .expect("deserialize settings with stream idle timeout 10");
+        let at_upper_bound: GatewaySettings = serde_json::from_value(serde_json::json!({
+            "stream_idle_timeout_secs": 3600
+        }))
+        .expect("deserialize settings with stream idle timeout 3600");
+        let below_lower_bound: GatewaySettings = serde_json::from_value(serde_json::json!({
+            "stream_idle_timeout_secs": 9
+        }))
+        .expect("deserialize settings with stream idle timeout 9");
+        let above_upper_bound: GatewaySettings = serde_json::from_value(serde_json::json!({
+            "stream_idle_timeout_secs": 3601
+        }))
+        .expect("deserialize settings with stream idle timeout 3601");
+
+        assert!(
+            validate_gateway_settings(&at_lower_bound).is_ok(),
+            "10 seconds must be accepted"
+        );
+        assert!(
+            validate_gateway_settings(&at_upper_bound).is_ok(),
+            "3600 seconds must be accepted"
+        );
+        assert!(
+            validate_gateway_settings(&below_lower_bound).is_err(),
+            "9 seconds must be rejected"
+        );
+        assert!(
+            validate_gateway_settings(&above_upper_bound).is_err(),
+            "3601 seconds must be rejected"
+        );
+    }
 }
 

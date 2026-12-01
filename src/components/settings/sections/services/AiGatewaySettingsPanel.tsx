@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import type { TFunction } from "i18next";
 import { Network, Route, Clock, ShieldCheck, RefreshCw } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -33,6 +33,9 @@ export function AiGatewaySettingsPanel({
   setTemplateAutoRefreshInput,
 }: AiGatewaySettingsPanelProps) {
   const safeSettings = normalizeGatewaySettings(gatewaySettings);
+  // Keeps the field empty while the operator clears it so a fresh value can be
+  // typed; otherwise the clamped fallback would be inserted mid-edit.
+  const [streamIdleDraft, setStreamIdleDraft] = useState<string | null>(null);
 
   return (
     <div className="space-y-6">
@@ -198,6 +201,39 @@ export function AiGatewaySettingsPanel({
               />
               <p className="text-xs text-muted-foreground">
                 {t("aiGatewayReadTimeoutDesc", "Wait time for headers & stream chunks (5-3600s).")}
+              </p>
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">
+                {t("aiGatewayStreamIdleTimeoutLabel", "Stream idle timeout (seconds)")}
+              </span>
+              <input
+                type="number"
+                min={10}
+                max={3600}
+                value={
+                  streamIdleDraft ??
+                  String(safeSettings.stream_idle_timeout_secs)
+                }
+                aria-label={t("aiGatewayStreamIdleTimeoutLabel", "Stream idle timeout (seconds)")}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw.trim() === "") {
+                    setStreamIdleDraft("");
+                    return;
+                  }
+                  setStreamIdleDraft(null);
+                  setGatewaySettings?.((prev) => ({
+                    ...normalizeGatewaySettings(prev),
+                    stream_idle_timeout_secs: parseInt(raw, 10) || 10,
+                  }));
+                }}
+                onBlur={() => setStreamIdleDraft(null)}
+                className="w-full rounded-xl border bg-background px-4 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("aiGatewayStreamIdleTimeoutDesc", "Maximum gap between streamed upstream chunks after response headers (10-3600s).")}
               </p>
             </label>
 

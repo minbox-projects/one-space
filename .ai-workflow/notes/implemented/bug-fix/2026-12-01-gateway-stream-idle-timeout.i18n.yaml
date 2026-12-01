@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (.ai-workflow/notes/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+# ai-workflow notes pairing --project <project-root> --write .ai-workflow/notes/implemented/bug-fix/2026-12-01-gateway-stream-idle-timeout.md
+2026-12-01-gateway-stream-idle-timeout.md: 3b303eb464229166b2208211101c36356fc43cbf
+2026-12-01-gateway-stream-idle-timeout.zh.md: 825e7003fb4874ecb9d9ac7f4e9f58fb00fcfa9d
