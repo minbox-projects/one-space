@@ -116,6 +116,29 @@ fn sidecar_client() -> &'static Client {
     })
 }
 
+/// Built-in template whose provider base URL already contains the plan's own
+/// API root, so it must not receive the canonical `/v1` prefix.
+const QIANFAN_TOKEN_PLAN_OPENAI_TEMPLATE_ID: &str = "qianfan-token-plan-openai";
+
+/// Qianfan's Token Plan personal plan serves the OpenAI-compatible endpoint at
+/// `{base}/chat/completions`, without a version segment. Every other provider
+/// keeps the canonical `/v1/chat/completions` path, so the rewrite is scoped by
+/// the bound template rather than inferred from the configured URL.
+fn upstream_path_for_provider<'a>(
+    provider: &GatewayUpstreamProvider,
+    path: &'a str,
+    protocol: UpstreamProtocol,
+) -> &'a str {
+    if protocol == UpstreamProtocol::ChatCompletions
+        && provider.template_id.as_deref() == Some(QIANFAN_TOKEN_PLAN_OPENAI_TEMPLATE_ID)
+        && path == "/v1/chat/completions"
+    {
+        "/chat/completions"
+    } else {
+        path
+    }
+}
+
 pub(in crate::ai_gateway) fn join_url(base: &str, path: &str) -> String {
     let base = base.trim_end_matches('/');
     let path = path.trim_start_matches('/');
@@ -233,6 +256,7 @@ async fn build_request(
     } else {
         path
     };
+    let upstream_path = upstream_path_for_provider(provider, upstream_path, upstream_protocol);
     // A pool candidate removes its recognized reasoning entry controls before
     // the adapter sees them, so the ordinary Anthropic adapter keeps rejecting
     // the controls on every ordinary route.
