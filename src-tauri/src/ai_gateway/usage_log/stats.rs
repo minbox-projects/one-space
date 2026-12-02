@@ -3,9 +3,9 @@
 use super::range::{day_index_label, TimeRange};
 use super::schema::RECORD_COLUMNS;
 use super::records::{
-    LogFilter, UsageBucketRow, UsageLogGroupRow, UsageLogRecord, UsageLogsPage, UsageMetrics,
-    UsageModelRow, UsageProviderModelRow, UsageProviderRow, UsageProviderStatsRow, UsageResult,
-    UsageStats, UnpricedUsageItem,
+    parse_protocol_token, LogFilter, UsageBucketRow, UsageLogGroupRow, UsageLogRecord, UsageLogsPage,
+    UsageMetrics, UsageModelRow, UsageProviderModelRow, UsageProviderRow, UsageProviderStatsRow,
+    UsageResult, UsageStats, UnpricedUsageItem,
 };
 use super::store::UsageLogStore;
 use rusqlite::{params_from_iter, Row};
@@ -161,6 +161,14 @@ pub(super) fn record_from_row(row: &Row<'_>) -> rusqlite::Result<UsageLogRecord>
                 Box::new(error),
             )
         })?;
+    let ingress_protocol = row
+        .get::<_, Option<String>>(22)?
+        .as_deref()
+        .and_then(parse_protocol_token);
+    let upstream_protocol = row
+        .get::<_, Option<String>>(23)?
+        .as_deref()
+        .and_then(parse_protocol_token);
     Ok(UsageLogRecord {
         timestamp_ms: row.get(0)?,
         local_model: row.get(1)?,
@@ -184,6 +192,8 @@ pub(super) fn record_from_row(row: &Row<'_>) -> rusqlite::Result<UsageLogRecord>
         avg_tps,
         resolved_reasoning_effort: row.get::<_, Option<String>>(20)?,
         native_reasoning,
+        ingress_protocol,
+        upstream_protocol,
     })
 }
 

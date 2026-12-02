@@ -481,6 +481,7 @@ connection: close\r\n\r\n";
                     Some(message),
                     reasoning_effort,
                     pool_resolved.clone(),
+                    protocol,
                 ),
             )
             .await;
@@ -511,6 +512,7 @@ connection: close\r\n\r\n";
                 Some(message),
                 reasoning_effort,
                 pool_resolved.clone(),
+                protocol,
             ),
         )
         .await;
@@ -639,6 +641,7 @@ connection: close\r\n\r\n";
                 Some(&message),
                 reasoning_effort,
                 None,
+                protocol,
             ),
         )
         .await;
@@ -879,6 +882,7 @@ connection: close\r\n\r\n";
                     capture.message.as_deref(),
                     reasoning_effort.clone(),
                     pool_resolved.clone(),
+                    protocol,
                 );
                 record_usage_log(&config, &record).await;
             } else {
@@ -887,6 +891,7 @@ connection: close\r\n\r\n";
                     &config,
                     requested.as_deref(),
                     reasoning_effort.clone(),
+                    protocol,
                     &attempts,
                     terminal,
                 )
@@ -903,6 +908,7 @@ connection: close\r\n\r\n";
                 &config,
                 requested.as_deref(),
                 reasoning_effort.clone(),
+                protocol,
                 &attempts,
                 terminal,
             )

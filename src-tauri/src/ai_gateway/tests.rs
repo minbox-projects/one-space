@@ -11031,6 +11031,8 @@ fn sample_attempt_record(
         cost_breakdown: None,
         first_token_ms: None,
         avg_tps: None,
+        ingress_protocol: None,
+        upstream_protocol: None,
     }
 }
 

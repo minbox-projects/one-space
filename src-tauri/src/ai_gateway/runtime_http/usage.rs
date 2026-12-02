@@ -15,6 +15,7 @@ pub(super) async fn record_request_usage_logs(
     config: &GatewayConfig,
     local_model: Option<&str>,
     reasoning_effort: Option<String>,
+    ingress_protocol: UpstreamProtocol,
     attempts: &[AttemptLog],
     terminal_index: usize,
 ) {
@@ -40,6 +41,8 @@ pub(super) async fn record_request_usage_logs(
                 reasoning_effort.clone(),
                 attempt.resolved_reasoning_effort.clone(),
                 attempt.native_reasoning.clone(),
+                ingress_protocol,
+                Some(attempt.protocol),
             ),
             accounting: UsageAccounting {
                 present: attempt.usage.is_some(),
@@ -62,6 +65,7 @@ pub(super) fn synthetic_terminal_row(
     error_message: Option<&str>,
     reasoning_effort: Option<String>,
     resolved_reasoning_effort: Option<String>,
+    ingress_protocol: UpstreamProtocol,
 ) -> UsageLogRecord {
     build_usage_log_row(
         config,
@@ -79,6 +83,8 @@ pub(super) fn synthetic_terminal_row(
         true,
         reasoning_effort,
         resolved_reasoning_effort,
+        None,
+        ingress_protocol,
         None,
     )
 }
@@ -103,6 +109,8 @@ fn build_usage_log_row(
     reasoning_effort: Option<String>,
     resolved_reasoning_effort: Option<String>,
     native_reasoning: Option<NativeReasoningSnapshot>,
+    ingress_protocol: UpstreamProtocol,
+    upstream_protocol: Option<UpstreamProtocol>,
 ) -> UsageLogRecord {
     let timestamp_ms = now_millis();
     let tokens = usage.unwrap_or_default();
@@ -138,6 +146,8 @@ fn build_usage_log_row(
         reasoning_effort,
         resolved_reasoning_effort,
         native_reasoning,
+        ingress_protocol: Some(ingress_protocol),
+        upstream_protocol,
     }
 }
 

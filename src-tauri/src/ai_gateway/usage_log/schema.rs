@@ -2,7 +2,7 @@
 
 use super::clock::now_millis;
 use super::range::DAY_MS;
-use super::records::{normalize_retention_days, UsageAccounting, UsageLogRecord};
+use super::records::{normalize_retention_days, protocol_token, UsageAccounting, UsageLogRecord};
 use super::super::migration;
 use rusqlite::Connection;
 use std::fs;
@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS usage_logs (
     first_token_ms REAL,
     avg_tps REAL,
     resolved_reasoning_effort TEXT,
-    native_reasoning TEXT
+    native_reasoning TEXT,
+    ingress_protocol TEXT,
+    upstream_protocol TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_usage_logs_timestamp ON usage_logs(timestamp_ms);
 CREATE INDEX IF NOT EXISTS idx_usage_logs_local_model ON usage_logs(local_model);
@@ -47,15 +49,16 @@ INSERT INTO usage_logs (
     result, status, input_tokens, cache_read_tokens, cache_write_tokens,
     output_tokens, total_tokens, amount, duration_ms, error_message, terminal,
     reasoning_effort, usage_semantics, usage_present, cache_accounting_valid,
-    cost_breakdown, first_token_ms, avg_tps, resolved_reasoning_effort, native_reasoning
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    cost_breakdown, first_token_ms, avg_tps, resolved_reasoning_effort, native_reasoning,
+    ingress_protocol, upstream_protocol
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ";
 
 /// Semantics marker persisted for every newly written row.
 pub(in crate::ai_gateway) const CANONICAL_USAGE_SEMANTICS: &str = "canonical_v1";
 
 /// Column list of every record-producing `SELECT`, in [`record_from_row`] order.
-pub(super) const RECORD_COLUMNS: &str = "timestamp_ms, local_model, upstream_model, provider_id, provider_name, result, status, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, amount, duration_ms, error_message, terminal, reasoning_effort, cost_breakdown, first_token_ms, avg_tps, resolved_reasoning_effort, native_reasoning";
+pub(super) const RECORD_COLUMNS: &str = "timestamp_ms, local_model, upstream_model, provider_id, provider_name, result, status, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, amount, duration_ms, error_message, terminal, reasoning_effort, cost_breakdown, first_token_ms, avg_tps, resolved_reasoning_effort, native_reasoning, ingress_protocol, upstream_protocol";
 
 /// Run one additive `ALTER TABLE ... ADD COLUMN`, treating a concurrent
 /// `duplicate column name` failure as success: two openers can both observe the
@@ -153,6 +156,20 @@ fn migrate_usage_logs(connection: &Connection) -> Result<(), String> {
             "ALTER TABLE usage_logs ADD COLUMN native_reasoning TEXT",
         )?;
     }
+    // Nullable request/attempt protocol tokens. Added additively and never
+    // backfilled: historical rows stay absent and are never inferred.
+    if !has_column("ingress_protocol") {
+        add_usage_log_column(
+            connection,
+            "ALTER TABLE usage_logs ADD COLUMN ingress_protocol TEXT",
+        )?;
+    }
+    if !has_column("upstream_protocol") {
+        add_usage_log_column(
+            connection,
+            "ALTER TABLE usage_logs ADD COLUMN upstream_protocol TEXT",
+        )?;
+    }
     Ok(())
 }
 
@@ -174,6 +191,8 @@ pub(super) fn insert_record(
         .map(serde_json::to_string)
         .transpose()
         .map_err(|error| error.to_string())?;
+    let ingress_protocol = record.ingress_protocol.map(protocol_token);
+    let upstream_protocol = record.upstream_protocol.map(protocol_token);
     statement
         .execute(rusqlite::params![
             record.timestamp_ms,
@@ -201,6 +220,8 @@ pub(super) fn insert_record(
             record.avg_tps,
             record.resolved_reasoning_effort,
             native_reasoning,
+            ingress_protocol,
+            upstream_protocol,
         ])
         .map_err(|error| error.to_string())?;
     Ok(())
