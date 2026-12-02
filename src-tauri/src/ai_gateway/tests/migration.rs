@@ -1966,14 +1966,14 @@ fn persisted_config_with_unknown_strategy_values_reads_with_generic_defaults() {
     );
 }
 
-/// The current configuration schema is pinned to 10 for the CommandCode
-/// plan-template migration gate.
+/// The current configuration schema is pinned to 11 for the Qianfan OpenAI
+/// shared-local-id migration gate.
 #[test]
-fn gateway_config_schema_version_advances_to_ten() {
+fn gateway_config_schema_version_advances_to_eleven() {
     assert_eq!(
         crate::ai_gateway::GATEWAY_CONFIG_SCHEMA_VERSION,
-        10,
-        "the CommandCode plan-template migration must be gated by schema version 10"
+        11,
+        "the Qianfan OpenAI shared-local-id migration must be gated by schema version 11"
     );
 }
 
@@ -3672,7 +3672,7 @@ fn commandcode_schema9_fixture(template_name: &str) -> Value {
 }
 
 /// AC-004: the first read of a schema-9 config rebinds a `commandcode` provider
-/// and its persisted template state to `commandcode-max`, stamps schema 10,
+/// and its persisted template state to `commandcode-max`, stamps schema 11,
 /// renames the default template name and removes the deleted legacy id while
 /// every user-maintained field survives unchanged.
 #[test]
@@ -3682,8 +3682,8 @@ fn commandcode_schema9_binding_migrates_to_max_and_preserves_user_data() {
 
     let loaded = read_config().expect("the schema-9 config must stay readable");
     assert_eq!(
-        loaded.schema_version, 10,
-        "the read must advance the persisted config to schema 10"
+        loaded.schema_version, 11,
+        "the read must advance the persisted config to schema 11"
     );
 
     let provider = loaded
@@ -3763,7 +3763,7 @@ fn commandcode_schema9_binding_migrates_to_max_and_preserves_user_data() {
     );
 
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(10));
+    assert_eq!(on_disk["schema_version"], json!(11));
     let disk_provider = on_disk["providers"]
         .as_array()
         .expect("providers")
@@ -3802,7 +3802,7 @@ fn commandcode_schema9_custom_template_name_is_preserved() {
     write_encrypted_config(&commandcode_schema9_fixture("My CC"));
 
     let loaded = read_config().expect("the schema-9 config must stay readable");
-    assert_eq!(loaded.schema_version, 10, "the read must stamp schema 10");
+    assert_eq!(loaded.schema_version, 11, "the read must stamp schema 11");
     let state = loaded
         .provider_templates
         .iter()
@@ -3851,7 +3851,7 @@ fn commandcode_schema9_duplicate_max_state_keeps_existing_and_drops_stale() {
     write_encrypted_config(&fixture);
 
     let loaded = read_config().expect("the duplicate-state config must migrate and read");
-    assert_eq!(loaded.schema_version, 10, "the read must stamp schema 10");
+    assert_eq!(loaded.schema_version, 11, "the read must stamp schema 11");
     let max_states: Vec<_> = loaded
         .provider_templates
         .iter()
@@ -3878,7 +3878,7 @@ fn commandcode_schema9_duplicate_max_state_keeps_existing_and_drops_stale() {
 
 /// AC-005 counterexample: an unbound provider and a provider bound to another
 /// template are never migrated even when their base URL is the CommandCode URL.
-/// The schema-9 read still has to stamp schema 10, so this fails until the
+/// The schema-9 read still has to stamp schema 11, so this fails until the
 /// version-gated migration exists.
 #[test]
 fn commandcode_schema9_url_only_and_other_template_providers_are_not_migrated() {
@@ -3914,7 +3914,7 @@ fn commandcode_schema9_url_only_and_other_template_providers_are_not_migrated() 
     write_encrypted_config(&fixture);
 
     let loaded = read_config().expect("the schema-9 config must stay readable");
-    assert_eq!(loaded.schema_version, 10, "a schema-9 read must stamp schema 10");
+    assert_eq!(loaded.schema_version, 11, "a schema-9 read must stamp schema 11");
 
     let url_only = loaded
         .providers
@@ -3965,7 +3965,7 @@ fn commandcode_schema9_url_only_and_other_template_providers_are_not_migrated() 
     assert_eq!(other_disk["template_id"], json!("other-template"));
 }
 
-/// AC-005: once migrated, a second read of the schema-10 file is byte-stable
+/// AC-005: once migrated, a second read of the schema-11 file is byte-stable
 /// and keeps the rebound identity.
 #[test]
 fn commandcode_schema10_migration_second_read_is_byte_stable() {
@@ -3974,21 +3974,21 @@ fn commandcode_schema10_migration_second_read_is_byte_stable() {
     let legacy_bytes = raw_config_bytes();
 
     let first = read_config().expect("the first read must migrate");
-    assert_eq!(first.schema_version, 10, "the first read must stamp schema 10");
+    assert_eq!(first.schema_version, 11, "the first read must stamp schema 11");
     let bytes_after_first = raw_config_bytes();
     assert_ne!(
         bytes_after_first, legacy_bytes,
         "the first read must persist the migrated bytes"
     );
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(10));
+    assert_eq!(on_disk["schema_version"], json!(11));
     assert_eq!(
         on_disk["providers"][0]["template_id"], json!("commandcode-max"),
         "the first read must persist the rebound provider"
     );
 
     let second = read_config().expect("the second read must succeed");
-    assert_eq!(second.schema_version, 10);
+    assert_eq!(second.schema_version, 11);
     assert_eq!(
         raw_config_bytes(),
         bytes_after_first,
@@ -3996,22 +3996,22 @@ fn commandcode_schema10_migration_second_read_is_byte_stable() {
     );
 }
 
-/// AC-005: a future schema-11 file is read without downgrade, rewrite or a
-/// CommandCode migration, even when it carries a legacy `commandcode` binding.
+/// AC-005: a future schema-12 file is read without downgrade, rewrite or a
+/// Qianfan OpenAI migration, even when it carries a legacy `commandcode` binding.
 #[test]
-fn commandcode_future_schema11_file_is_not_downgraded_or_rewritten() {
-    let _home = isolated_temp_home("migration-commandcode-future-schema11");
+fn commandcode_future_schema12_file_is_not_downgraded_or_rewritten() {
+    let _home = isolated_temp_home("migration-commandcode-future-schema12");
     let mut fixture = commandcode_schema9_fixture("CommandCode");
-    // Schema 11 is the first version beyond the schema-10 gate: before the gate
-    // advances, this fixture is only schema 10, so this case is red too.
+    // Schema 12 is the first version beyond the schema-11 gate: before the gate
+    // advances, this fixture is only schema 11, so this case is red too.
     fixture["schema_version"] = json!(crate::ai_gateway::GATEWAY_CONFIG_SCHEMA_VERSION + 1);
     write_encrypted_config(&fixture);
     let before = raw_config_bytes();
 
     let loaded = read_config().expect("a future-version config must stay readable");
     assert_eq!(
-        loaded.schema_version, 11,
-        "a schema-11 file must not be downgraded below the schema-10 gate"
+        loaded.schema_version, 12,
+        "a schema-12 file must not be downgraded below the schema-11 gate"
     );
     let provider = loaded
         .providers
@@ -4036,7 +4036,7 @@ fn commandcode_future_schema11_file_is_not_downgraded_or_rewritten() {
     );
 }
 
-/// AC-005: a write failure during the schema-10 migration preserves the
+/// AC-005: a write failure during the schema-11 migration preserves the
 /// original encrypted bytes for retry on a later read.
 #[cfg(unix)]
 #[test]
@@ -4054,7 +4054,7 @@ fn commandcode_migration_failed_rewrite_preserves_bytes_and_retries() {
 
     let migrated = read_config().expect("the read must still return the migrated value");
     assert_eq!(
-        migrated.schema_version, 10,
+        migrated.schema_version, 11,
         "the in-memory value must be migrated even when the rewrite fails"
     );
     let provider = migrated
@@ -4071,9 +4071,13 @@ fn commandcode_migration_failed_rewrite_preserves_bytes_and_retries() {
 
     drop(_restore);
     let completed = read_config().expect("the retry read must succeed");
-    assert_eq!(completed.schema_version, 10);
+    assert_eq!(completed.schema_version, 11);
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(10), "the retry must persist the migration");
+    assert_eq!(
+        on_disk["schema_version"],
+        json!(11),
+        "the retry must persist the migration"
+    );
     let disk_provider = on_disk["providers"]
         .as_array()
         .expect("providers")
@@ -4081,4 +4085,679 @@ fn commandcode_migration_failed_rewrite_preserves_bytes_and_retries() {
         .find(|provider| provider["id"] == "cc-bound")
         .expect("provider");
     assert_eq!(disk_provider["template_id"], json!("commandcode-max"));
+}
+
+// ---------------------------------------------------------------------------
+// Schema-11 Qianfan OpenAI shared-local-id migration (REQ-002 / AC-002, AC-003,
+// AC-006). Every fixture is raw JSON and every observation goes through
+// `read_config()` plus the decrypted on-disk value, so a red is an observable
+// alias/version mismatch and never a compile error from a missing symbol.
+// ---------------------------------------------------------------------------
+
+/// The eleven `(upstream_model, old_alias)` pairs seeded by the pre-change
+/// built-in `qianfan-token-plan-openai` template.
+const QIANFAN_OPENAI_OLD_ALIASES: [(&str, &str); 11] = [
+    ("glm-5.1", "qianfan-tp-glm-5-1"),
+    ("glm-5.2", "qianfan-tp-glm-5-2"),
+    ("glm-5.3", "qianfan-tp-glm-5-3"),
+    ("glm-5.3-flash", "qianfan-tp-glm-5-3-flash"),
+    ("deepseek-v4-pro", "qianfan-tp-deepseek-v4-pro"),
+    (
+        "deepseek-v4-flash-0731",
+        "qianfan-tp-deepseek-v4-flash-0731",
+    ),
+    ("deepseek-v4-pro-0813", "qianfan-tp-deepseek-v4-pro-0813"),
+    ("deepseek-v4.1-flash", "qianfan-tp-deepseek-v4-1-flash"),
+    (
+        "deepseek-v4.1-flash-1017",
+        "qianfan-tp-deepseek-v4-1-flash-1017",
+    ),
+    (
+        "ernie-5.5-flash-preview",
+        "qianfan-tp-ernie-5-5-flash-preview",
+    ),
+    ("ernie-light-dt-1.0", "qianfan-tp-ernie-light-dt-1-0"),
+];
+
+/// The eleven template models with their caller-selected local id. Display name,
+/// context window and enabled intent are declared so the migration must keep
+/// them instead of rebuilding the model from the built-in baseline.
+fn qianfan_alias_models(local_for: impl Fn(&str, &str) -> String) -> Value {
+    Value::Array(
+        QIANFAN_OPENAI_OLD_ALIASES
+            .iter()
+            .map(|(upstream, alias)| {
+                json!({
+                    "upstream_model": *upstream,
+                    "local_model": local_for(*upstream, *alias),
+                    "display_name": format!("Display {upstream}"),
+                    "context_window": 32768,
+                    "enabled": true,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// A schema-10 configuration with an OpenAI snapshot carrying all default
+/// aliases, an Anthropic snapshot carrying the same aliases, one bound provider
+/// with a full-health mapping and a disabled mapping, and a pool whose fallback
+/// list contains both an old alias and the target id.
+fn schema10_qianfan_default_aliases_fixture() -> Value {
+    json!({
+        "schema_version": 10,
+        "enabled": true,
+        "provider_templates": [
+            {
+                "template_id": "qianfan-token-plan-openai",
+                "synced_at": 123456789,
+                "source": "https://qianfan.example/models",
+                "template": {
+                    "id": "qianfan-token-plan-openai",
+                    "name": "Qianfan Token Plan (OpenAI)",
+                    "base_url": "https://qianfan.example/v1",
+                    "protocol": "chat_completions",
+                    "source": "https://qianfan.example/models",
+                    "models_url": "https://qianfan.example/models",
+                    "models": qianfan_alias_models(|_, alias| alias.to_string()),
+                }
+            },
+            {
+                "template_id": "qianfan-token-plan-anthropic",
+                "synced_at": 987654321,
+                "source": "https://qianfan.example/anthropic/models",
+                "template": {
+                    "id": "qianfan-token-plan-anthropic",
+                    "name": "Qianfan Token Plan (Anthropic)",
+                    "base_url": "https://qianfan.example/anthropic",
+                    "protocol": "anthropic_messages",
+                    "source": "https://qianfan.example/anthropic/models",
+                    "models_url": "https://qianfan.example/anthropic/models",
+                    "models": qianfan_alias_models(|_, alias| alias.to_string()),
+                }
+            }
+        ],
+        "providers": [{
+            "id": "qf-openai",
+            "name": "Qianfan OpenAI",
+            "base_url": "https://qianfan.example/v1",
+            "protocol": "chat_completions",
+            "template_id": "qianfan-token-plan-openai",
+            "keys": [super::pool_key("key-qf", "Default", "SAFE_FIXTURE_sk-qf", true)],
+            "mappings": [
+                {
+                    "local_model": "qianfan-tp-glm-5-3",
+                    "upstream_model": "glm-5.3",
+                    "protocol": "chat_completions",
+                    "display_name": "GLM 5.3 Custom Display",
+                    "context_window": 131072,
+                    "reasoning_efforts": ["low", "high"],
+                    "enabled": true,
+                    "auto_disabled": true,
+                    "disabled_reason": "upstream 429",
+                    "disabled_at": 1700000000,
+                    "consecutive_failures": 2,
+                    "last_error_at": 1700000060,
+                },
+                {
+                    "local_model": "qianfan-tp-deepseek-v4-1-flash",
+                    "upstream_model": "deepseek-v4.1-flash",
+                    "protocol": "chat_completions",
+                    "enabled": false,
+                }
+            ]
+        }],
+        "model_pools": [{
+            "id": "pool-qf",
+            "name": "Qianfan Pool",
+            "model": "shared-glm",
+            "enabled": true,
+            "candidates": [
+                {
+                    "provider_id": "qf-openai",
+                    "local_model": "qianfan-tp-glm-5-3",
+                    "upstream_model": "glm-5.3",
+                    "protocol": "chat_completions",
+                    "weight": 7,
+                },
+                {
+                    "provider_id": "other-provider",
+                    "local_model": "unrelated-local",
+                    "upstream_model": "unrelated-upstream",
+                    "protocol": "chat_completions",
+                    "weight": 3,
+                }
+            ],
+            "fallback_models": ["qianfan-tp-glm-5-3", "glm-5.3"],
+        }],
+    })
+}
+
+/// AC-002: a schema-10 read rewrites every default alias in the OpenAI template
+/// state, bound mappings, pool candidate and fallback to the shared upstream id,
+/// preserves all declared fields and the Anthropic aliases, stamps schema 11 and
+/// becomes byte-stable on the next read.
+#[test]
+fn schema10_qianfan_openai_default_aliases_migrate_to_shared_ids() {
+    let _home = isolated_temp_home("migration-qianfan-default-aliases");
+    write_encrypted_config(&schema10_qianfan_default_aliases_fixture());
+
+    let loaded = read_config().expect("the schema-10 config must stay readable");
+    assert_eq!(
+        loaded.schema_version, 11,
+        "the Qianfan read must stamp schema 11"
+    );
+
+    let openai = loaded
+        .provider_templates
+        .iter()
+        .find(|state| state.template_id == "qianfan-token-plan-openai")
+        .expect("the OpenAI template state");
+    let template = openai.template.as_ref().expect("the OpenAI snapshot");
+    assert_eq!(template.id, "qianfan-token-plan-openai");
+    assert_eq!(template.models.len(), QIANFAN_OPENAI_OLD_ALIASES.len());
+    for (model, (upstream, _)) in template
+        .models
+        .iter()
+        .zip(QIANFAN_OPENAI_OLD_ALIASES.iter())
+    {
+        assert_eq!(model.upstream_model, *upstream);
+        assert_eq!(
+            model.local_model.as_deref(),
+            Some(*upstream),
+            "the default alias of {upstream} must become its upstream id"
+        );
+        assert_eq!(model.display_name, Some(format!("Display {upstream}")));
+        assert_eq!(model.context_window, Some(32768));
+        assert!(model.enabled);
+    }
+
+    let anthropic = loaded
+        .provider_templates
+        .iter()
+        .find(|state| state.template_id == "qianfan-token-plan-anthropic")
+        .expect("the Anthropic template state");
+    let anthropic_template = anthropic.template.as_ref().expect("the Anthropic snapshot");
+    assert_eq!(
+        anthropic_template.models.len(),
+        QIANFAN_OPENAI_OLD_ALIASES.len()
+    );
+    for (model, (upstream, alias)) in anthropic_template
+        .models
+        .iter()
+        .zip(QIANFAN_OPENAI_OLD_ALIASES.iter())
+    {
+        assert_eq!(model.upstream_model, *upstream);
+        assert_eq!(
+            model.local_model.as_deref(),
+            Some(*alias),
+            "the Anthropic alias of {upstream} must not be rewritten"
+        );
+    }
+
+    let provider = loaded
+        .providers
+        .iter()
+        .find(|provider| provider.id == "qf-openai")
+        .expect("the bound provider");
+    assert_eq!(
+        provider.template_id.as_deref(),
+        Some("qianfan-token-plan-openai")
+    );
+    assert_eq!(provider.mappings.len(), 2);
+    let glm = provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.upstream_model == "glm-5.3")
+        .expect("the glm-5.3 mapping");
+    assert_eq!(glm.local_model, "glm-5.3");
+    assert_eq!(glm.display_name.as_deref(), Some("GLM 5.3 Custom Display"));
+    assert_eq!(
+        glm.protocol,
+        Some(crate::ai_gateway::UpstreamProtocol::ChatCompletions)
+    );
+    assert_eq!(glm.context_window, Some(131072));
+    assert_eq!(glm.reasoning_efforts, vec!["low", "high"]);
+    assert!(glm.enabled);
+    assert!(glm.auto_disabled);
+    assert_eq!(glm.disabled_reason.as_deref(), Some("upstream 429"));
+    assert_eq!(glm.disabled_at, Some(1700000000));
+    assert_eq!(glm.consecutive_failures, 2);
+    assert_eq!(glm.last_error_at, Some(1700000060));
+    let deepseek = provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.upstream_model == "deepseek-v4.1-flash")
+        .expect("the deepseek mapping");
+    assert_eq!(deepseek.local_model, "deepseek-v4.1-flash");
+    assert!(!deepseek.enabled);
+
+    let pool = loaded
+        .model_pools
+        .iter()
+        .find(|pool| pool.id == "pool-qf")
+        .expect("the model pool");
+    assert_eq!(pool.candidates.len(), 2);
+    let candidate = &pool.candidates[0];
+    assert_eq!(candidate.provider_id, "qf-openai");
+    assert_eq!(candidate.local_model, "glm-5.3");
+    assert_eq!(candidate.upstream_model, "glm-5.3");
+    assert_eq!(
+        candidate.protocol,
+        crate::ai_gateway::UpstreamProtocol::ChatCompletions
+    );
+    assert_eq!(candidate.weight, 7);
+    assert_eq!(pool.candidates[1].provider_id, "other-provider");
+    assert_eq!(pool.candidates[1].local_model, "unrelated-local");
+    assert_eq!(pool.fallback_models, vec!["glm-5.3"]);
+
+    let on_disk = decrypted_config_json();
+    assert_eq!(on_disk["schema_version"], json!(11));
+    let disk_states = on_disk["provider_templates"]
+        .as_array()
+        .expect("provider_templates");
+    let disk_openai = disk_states
+        .iter()
+        .find(|state| state["template_id"] == json!("qianfan-token-plan-openai"))
+        .expect("persisted OpenAI state");
+    let disk_models = disk_openai["template"]["models"]
+        .as_array()
+        .expect("persisted OpenAI models");
+    for (model, (upstream, _)) in disk_models.iter().zip(QIANFAN_OPENAI_OLD_ALIASES.iter()) {
+        assert_eq!(model["local_model"], json!(upstream));
+    }
+    let disk_anthropic = disk_states
+        .iter()
+        .find(|state| state["template_id"] == json!("qianfan-token-plan-anthropic"))
+        .expect("persisted Anthropic state");
+    let disk_anthropic_models = disk_anthropic["template"]["models"]
+        .as_array()
+        .expect("persisted Anthropic models");
+    for (model, (upstream, alias)) in disk_anthropic_models
+        .iter()
+        .zip(QIANFAN_OPENAI_OLD_ALIASES.iter())
+    {
+        assert_eq!(model["upstream_model"], json!(upstream));
+        assert_eq!(model["local_model"], json!(alias));
+    }
+    let disk_provider = on_disk["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .find(|provider| provider["id"] == "qf-openai")
+        .expect("persisted provider");
+    assert_eq!(
+        disk_provider["mappings"][0]["local_model"],
+        json!("glm-5.3")
+    );
+    assert_eq!(
+        disk_provider["mappings"][0]["disabled_reason"],
+        json!("upstream 429")
+    );
+    assert_eq!(
+        disk_provider["mappings"][1]["local_model"],
+        json!("deepseek-v4.1-flash")
+    );
+    let disk_pool = on_disk["model_pools"]
+        .as_array()
+        .expect("model_pools")
+        .iter()
+        .find(|pool| pool["id"] == "pool-qf")
+        .expect("persisted pool");
+    assert_eq!(disk_pool["candidates"][0]["local_model"], json!("glm-5.3"));
+    assert_eq!(
+        disk_pool["candidates"][1]["local_model"],
+        json!("unrelated-local")
+    );
+    assert_eq!(disk_pool["fallback_models"], json!(["glm-5.3"]));
+
+    let stable = raw_config_bytes();
+    let _second = read_config().expect("the second read must succeed");
+    assert_eq!(
+        raw_config_bytes(),
+        stable,
+        "a second read must not rewrite the migrated bytes"
+    );
+}
+
+/// Four mappings: a custom id, an unlisted alias, a target id already owned by
+/// another upstream, and an old alias whose rename would collide.
+fn qianfan_collision_mappings() -> Value {
+    json!([
+        {
+            "local_model": "my-glm",
+            "upstream_model": "glm-5.1",
+            "protocol": "chat_completions",
+            "enabled": true,
+        },
+        {
+            "local_model": "qianfan-tp-custom",
+            "upstream_model": "glm-5.2",
+            "protocol": "chat_completions",
+            "enabled": true,
+        },
+        {
+            "local_model": "glm-5.3",
+            "upstream_model": "glm-5.2",
+            "protocol": "chat_completions",
+            "enabled": true,
+        },
+        {
+            "local_model": "qianfan-tp-glm-5-3",
+            "upstream_model": "glm-5.3",
+            "protocol": "chat_completions",
+            "enabled": true,
+        }
+    ])
+}
+
+/// A schema-10 collision fixture. A persisted template with the OpenAI id keeps
+/// a custom local id for glm-5.3. `with_pool` adds a candidate and fallback that
+/// reference the colliding old alias.
+fn schema10_qianfan_collision_fixture(with_pool: bool) -> Value {
+    let mut fixture = json!({
+        "schema_version": 10,
+        "enabled": true,
+        "provider_templates": [{
+            "template_id": "qianfan-token-plan-openai",
+            "synced_at": 111,
+            "source": "https://qianfan.example/models",
+            "template": {
+                "id": "qianfan-token-plan-openai",
+                "name": "My Qianfan OpenAI",
+                "base_url": "https://qianfan.example/v1",
+                "protocol": "chat_completions",
+                "source": "https://qianfan.example/models",
+                "models_url": "https://qianfan.example/models",
+                "models": qianfan_alias_models(|upstream, alias| {
+                    if upstream == "glm-5.3" {
+                        "custom-glm".to_string()
+                    } else {
+                        alias.to_string()
+                    }
+                }),
+            }
+        }],
+        "providers": [{
+            "id": "qf-openai",
+            "name": "Qianfan OpenAI",
+            "base_url": "https://qianfan.example/v1",
+            "protocol": "chat_completions",
+            "template_id": "qianfan-token-plan-openai",
+            "keys": [super::pool_key("key-qf", "Default", "SAFE_FIXTURE_sk-qf", true)],
+            "mappings": qianfan_collision_mappings(),
+        }],
+    });
+    if with_pool {
+        fixture["model_pools"] = json!([{
+            "id": "pool-collision",
+            "name": "Collision Pool",
+            "model": "qf-shared",
+            "enabled": true,
+            "candidates": [{
+                "provider_id": "qf-openai",
+                "local_model": "qianfan-tp-glm-5-3",
+                "upstream_model": "glm-5.3",
+                "protocol": "chat_completions",
+                "weight": 7,
+            }],
+            "fallback_models": ["qianfan-tp-glm-5-3"],
+        }]);
+    }
+    fixture
+}
+
+/// AC-003: custom ids, unlisted aliases, an already-used target id and a custom
+/// template alias are preserved; a colliding rename is skipped so the provider
+/// gains no duplicate local ids. The read still advances to schema 11.
+#[test]
+fn schema10_qianfan_openai_custom_and_colliding_ids_are_preserved() {
+    let _home = isolated_temp_home("migration-qianfan-collisions");
+    write_encrypted_config(&schema10_qianfan_collision_fixture(false));
+
+    let loaded = read_config().expect("the schema-10 config must stay readable");
+    assert_eq!(
+        loaded.schema_version, 11,
+        "the collision config must still be stamped schema 11"
+    );
+
+    let provider = loaded
+        .providers
+        .iter()
+        .find(|provider| provider.id == "qf-openai")
+        .expect("the bound provider");
+    assert_eq!(provider.mappings.len(), 4);
+    let custom = provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.upstream_model == "glm-5.1")
+        .expect("the custom-id mapping");
+    assert_eq!(custom.local_model, "my-glm");
+    let unlisted = provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.local_model == "qianfan-tp-custom")
+        .expect("the unlisted-alias mapping");
+    assert_eq!(unlisted.upstream_model, "glm-5.2");
+    let target_taken = provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.local_model == "glm-5.3")
+        .expect("the target-id mapping");
+    assert_eq!(target_taken.upstream_model, "glm-5.2");
+    let colliding = provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.upstream_model == "glm-5.3")
+        .expect("the colliding mapping");
+    assert_eq!(
+        colliding.local_model, "qianfan-tp-glm-5-3",
+        "a rename to an already-used local id must be skipped"
+    );
+    let mut local_ids: Vec<&str> = provider
+        .mappings
+        .iter()
+        .map(|mapping| mapping.local_model.as_str())
+        .collect();
+    local_ids.sort_unstable();
+    let before_dedup = local_ids.len();
+    local_ids.dedup();
+    assert_eq!(
+        local_ids.len(),
+        before_dedup,
+        "no duplicate local ids may exist"
+    );
+
+    let state = loaded
+        .provider_templates
+        .iter()
+        .find(|state| state.template_id == "qianfan-token-plan-openai")
+        .expect("the persisted template state");
+    let template = state.template.as_ref().expect("the template snapshot");
+    let glm = template
+        .models
+        .iter()
+        .find(|model| model.upstream_model == "glm-5.3")
+        .expect("the glm-5.3 template model");
+    assert_eq!(
+        glm.local_model.as_deref(),
+        Some("custom-glm"),
+        "a non-enumerated template alias must be preserved"
+    );
+
+    let on_disk = decrypted_config_json();
+    assert_eq!(on_disk["schema_version"], json!(11));
+    let disk_mappings = on_disk["providers"][0]["mappings"]
+        .as_array()
+        .expect("persisted mappings");
+    assert_eq!(disk_mappings[0]["local_model"], json!("my-glm"));
+    assert_eq!(disk_mappings[1]["local_model"], json!("qianfan-tp-custom"));
+    assert_eq!(disk_mappings[2]["local_model"], json!("glm-5.3"));
+    assert_eq!(disk_mappings[3]["local_model"], json!("qianfan-tp-glm-5-3"));
+    let disk_models = on_disk["provider_templates"][0]["template"]["models"]
+        .as_array()
+        .expect("persisted template models");
+    let disk_glm = disk_models
+        .iter()
+        .find(|model| model["upstream_model"] == json!("glm-5.3"))
+        .expect("persisted glm-5.3 template model");
+    assert_eq!(disk_glm["local_model"], json!("custom-glm"));
+}
+
+/// AC-006: when the colliding rename is skipped, the pool candidate and fallback
+/// that reference its old alias are left unchanged and still resolve to the
+/// original upstream model through that mapping.
+#[test]
+fn schema10_qianfan_openai_skipped_mapping_keeps_pool_references() {
+    let _home = isolated_temp_home("migration-qianfan-skipped-pool");
+    write_encrypted_config(&schema10_qianfan_collision_fixture(true));
+
+    let loaded = read_config().expect("the schema-10 config must stay readable");
+    assert_eq!(
+        loaded.schema_version, 11,
+        "the skipped-mapping config must still be stamped schema 11"
+    );
+
+    let provider = loaded
+        .providers
+        .iter()
+        .find(|provider| provider.id == "qf-openai")
+        .expect("the bound provider");
+    let serving = provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.local_model == "qianfan-tp-glm-5-3")
+        .expect("the kept-alias mapping");
+    assert_eq!(serving.upstream_model, "glm-5.3");
+
+    let pool = loaded
+        .model_pools
+        .iter()
+        .find(|pool| pool.id == "pool-collision")
+        .expect("the model pool");
+    assert_eq!(pool.candidates.len(), 1);
+    let candidate = &pool.candidates[0];
+    assert_eq!(candidate.provider_id, "qf-openai");
+    assert_eq!(candidate.local_model, "qianfan-tp-glm-5-3");
+    assert_eq!(candidate.upstream_model, "glm-5.3");
+    assert_eq!(
+        candidate.protocol,
+        crate::ai_gateway::UpstreamProtocol::ChatCompletions
+    );
+    assert_eq!(candidate.weight, 7);
+    assert_eq!(pool.fallback_models, vec!["qianfan-tp-glm-5-3"]);
+    assert_eq!(
+        serving.local_model, candidate.local_model,
+        "the pool candidate must still resolve through the kept mapping"
+    );
+    assert_eq!(serving.upstream_model, candidate.upstream_model);
+
+    let on_disk = decrypted_config_json();
+    assert_eq!(on_disk["schema_version"], json!(11));
+    let disk_pool = on_disk["model_pools"]
+        .as_array()
+        .expect("model_pools")
+        .iter()
+        .find(|pool| pool["id"] == "pool-collision")
+        .expect("persisted pool");
+    assert_eq!(
+        disk_pool["candidates"][0]["local_model"],
+        json!("qianfan-tp-glm-5-3")
+    );
+    assert_eq!(
+        disk_pool["candidates"][0]["upstream_model"],
+        json!("glm-5.3")
+    );
+    assert_eq!(disk_pool["fallback_models"], json!(["qianfan-tp-glm-5-3"]));
+}
+
+/// REQ-002 / AC-002: the first read of a schema-10 configuration with no
+/// Qianfan OpenAI data still takes a one-time, owner-only raw-byte backup next
+/// to the config before its version-gated rewrite. The backup holds the exact
+/// pre-migration encrypted bytes and later reads never replace it.
+#[test]
+fn schema10_config_read_creates_one_time_pre_schema11_backup() {
+    let _home = isolated_temp_home("migration-pre-schema11-backup");
+    write_encrypted_config(&json!({
+        "schema_version": 10,
+        "enabled": true,
+        "providers": [{
+            "id": "p-unrelated",
+            "name": "Unrelated Provider",
+            "base_url": "https://unrelated.example.com/v1",
+            "keys": [super::pool_key("k", "Default", "sk-unrelated", true)],
+            "protocol": "chat_completions",
+            "mappings": [
+                {"local_model": "local-a", "upstream_model": "remote-a", "enabled": true}
+            ]
+        }],
+        "model_prices": [
+            {"provider_id": "p-unrelated", "upstream_model": "remote-a", "input": 1.0}
+        ]
+    }));
+    let pre_bytes = raw_config_bytes();
+
+    let backup_path = config_path()
+        .expect("config path")
+        .parent()
+        .expect("config parent")
+        .join("ai_gateway.json.bak-pre-schema11");
+    let _ = fs::remove_file(&backup_path);
+
+    // First read migrates the schema-10 shape to schema 11.
+    let loaded = read_config().expect("the schema-10 config must stay readable");
+    assert_eq!(
+        loaded.schema_version, 11,
+        "the migrated config must carry schema version 11"
+    );
+    let on_disk = decrypted_config_json();
+    assert_eq!(
+        on_disk.get("schema_version").and_then(Value::as_u64),
+        Some(11),
+        "the decrypted on-disk config must be stamped schema 11: {on_disk}"
+    );
+
+    // The one-time backup holds exactly the pre-migration encrypted bytes.
+    assert!(
+        backup_path.exists(),
+        "a schema-10 read must create the pre-schema11 backup"
+    );
+    let backup_bytes = fs::read(&backup_path).expect("backup bytes");
+    assert_eq!(
+        backup_bytes, pre_bytes,
+        "the backup must hold the exact pre-migration encrypted bytes"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&backup_path)
+            .expect("backup metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the backup must be owner-readable only");
+    }
+
+    // Once written, later reads never replace the backup.
+    let sentinel = b"pre-schema11-backup-sentinel".to_vec();
+    fs::write(&backup_path, &sentinel).expect("overwrite the backup with a sentinel");
+    let bytes_after_first = raw_config_bytes();
+    let _second = read_config().expect("the second read must succeed");
+    assert_eq!(
+        fs::read(&backup_path).expect("backup after the second read"),
+        sentinel,
+        "a second read must never replace the backup"
+    );
+    assert_eq!(
+        decrypted_config_json()
+            .get("schema_version")
+            .and_then(Value::as_u64),
+        Some(11),
+        "the on-disk config must stay at schema 11"
+    );
+    assert_eq!(
+        raw_config_bytes(),
+        bytes_after_first,
+        "a second read must not rewrite the config bytes"
+    );
 }

@@ -132,17 +132,17 @@
     "source": "https://qianfan.baidubce.com/v2/tokenplan/personal/models",
     "models_url": "https://qianfan.baidubce.com/v2/tokenplan/personal/models",
     "models": [
-      { "upstream_model": "glm-5.1", "local_model": "qianfan-tp-glm-5-1", "display_name": "GLM-5.1", "context_window": 333824, "enabled": false },
-      { "upstream_model": "glm-5.2", "local_model": "qianfan-tp-glm-5-2", "display_name": "GLM-5.2", "context_window": 1179648, "enabled": false },
-      { "upstream_model": "glm-5.3", "local_model": "qianfan-tp-glm-5-3", "display_name": "GLM-5.3", "context_window": 1179648, "enabled": true },
-      { "upstream_model": "glm-5.3-flash", "local_model": "qianfan-tp-glm-5-3-flash", "display_name": "GLM-5.3-Flash", "context_window": 1179648, "enabled": true },
-      { "upstream_model": "deepseek-v4-pro", "local_model": "qianfan-tp-deepseek-v4-pro", "display_name": "DeepSeek-V4-Pro", "context_window": 1441792, "enabled": true },
-      { "upstream_model": "deepseek-v4-flash-0731", "local_model": "qianfan-tp-deepseek-v4-flash-0731", "display_name": "DeepSeek-V4-Flash-0731", "context_window": 1441792, "enabled": false },
-      { "upstream_model": "deepseek-v4-pro-0813", "local_model": "qianfan-tp-deepseek-v4-pro-0813", "display_name": "DeepSeek-V4-Pro-0813", "context_window": 1441792, "enabled": false },
-      { "upstream_model": "deepseek-v4.1-flash", "local_model": "qianfan-tp-deepseek-v4-1-flash", "display_name": "DeepSeek-V4.1-Flash", "context_window": 1048576, "enabled": true },
-      { "upstream_model": "deepseek-v4.1-flash-1017", "local_model": "qianfan-tp-deepseek-v4-1-flash-1017", "display_name": "DeepSeek-V4.1-Flash-1017", "context_window": 1441792, "enabled": false },
-      { "upstream_model": "ernie-5.5-flash-preview", "local_model": "qianfan-tp-ernie-5-5-flash-preview", "display_name": "ERNIE-5.5-Flash-Preview", "context_window": 2097152, "enabled": false },
-      { "upstream_model": "ernie-light-dt-1.0", "local_model": "qianfan-tp-ernie-light-dt-1-0", "display_name": "ERNIE-Light-DT-1.0", "context_window": 1179648, "enabled": false }
+      { "upstream_model": "glm-5.1", "display_name": "GLM-5.1", "context_window": 333824, "enabled": false },
+      { "upstream_model": "glm-5.2", "display_name": "GLM-5.2", "context_window": 1179648, "enabled": false },
+      { "upstream_model": "glm-5.3", "display_name": "GLM-5.3", "context_window": 1179648, "enabled": true },
+      { "upstream_model": "glm-5.3-flash", "display_name": "GLM-5.3-Flash", "context_window": 1179648, "enabled": true },
+      { "upstream_model": "deepseek-v4-pro", "display_name": "DeepSeek-V4-Pro", "context_window": 1441792, "enabled": true },
+      { "upstream_model": "deepseek-v4-flash-0731", "display_name": "DeepSeek-V4-Flash-0731", "context_window": 1441792, "enabled": false },
+      { "upstream_model": "deepseek-v4-pro-0813", "display_name": "DeepSeek-V4-Pro-0813", "context_window": 1441792, "enabled": false },
+      { "upstream_model": "deepseek-v4.1-flash", "display_name": "DeepSeek-V4.1-Flash", "context_window": 1048576, "enabled": true },
+      { "upstream_model": "deepseek-v4.1-flash-1017", "display_name": "DeepSeek-V4.1-Flash-1017", "context_window": 1441792, "enabled": false },
+      { "upstream_model": "ernie-5.5-flash-preview", "display_name": "ERNIE-5.5-Flash-Preview", "context_window": 2097152, "enabled": false },
+      { "upstream_model": "ernie-light-dt-1.0", "display_name": "ERNIE-Light-DT-1.0", "context_window": 1179648, "enabled": false }
     ]
   },
   {

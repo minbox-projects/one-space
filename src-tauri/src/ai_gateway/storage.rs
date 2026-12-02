@@ -21,19 +21,28 @@ pub(in crate::ai_gateway) fn config_path() -> Result<PathBuf, String> {
 /// schema-5 rewrite.
 const PRE_SCHEMA5_BACKUP_SUFFIX: &str = ".bak-pre-schema5";
 
+/// Suffix of the one-time raw-byte configuration backup taken before the
+/// schema-11 rewrite.
+const PRE_SCHEMA11_BACKUP_SUFFIX: &str = ".bak-pre-schema11";
+
+/// Fixed schema boundary that gates the schema-11 downgrade backup. It is a
+/// literal boundary, not the moving current version, so a configuration already
+/// at schema 11 or newer never receives this backup.
+const PRE_SCHEMA11_BACKUP_BOUNDARY: u32 = 11;
+
 /// Best-effort one-time raw-byte copy of the pre-migration configuration next to
 /// the original file, readable only by the owner on Unix. The copy is created
 /// only when it does not already exist, so repeated reads never overwrite the
 /// original bytes, and every failure is ignored so the migration still proceeds.
 /// The backup is the supported downgrade source: an older application cannot
-/// read the schema-5 binding, and restoring this file is required before a
+/// read the newer binding, and restoring this file is required before a
 /// downgrade.
-fn write_pre_schema5_backup(path: &Path, raw: &[u8]) {
+fn write_raw_backup(path: &Path, raw: &[u8], suffix: &str) {
     let Some(file_name) = path.file_name() else {
         return;
     };
     let mut backup_name = file_name.to_os_string();
-    backup_name.push(PRE_SCHEMA5_BACKUP_SUFFIX);
+    backup_name.push(suffix);
     let backup_path = path.with_file_name(backup_name);
 
     let mut options = fs::OpenOptions::new();
@@ -57,6 +66,12 @@ fn write_pre_schema5_backup(path: &Path, raw: &[u8]) {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&backup_path, fs::Permissions::from_mode(0o600));
     }
+}
+
+/// Best-effort one-time raw-byte copy of the pre-migration configuration taken
+/// before the schema-5 rewrite.
+fn write_pre_schema5_backup(path: &Path, raw: &[u8]) {
+    write_raw_backup(path, raw, PRE_SCHEMA5_BACKUP_SUFFIX);
 }
 
 /// Read, decrypt, migrate and normalize the configuration at `path` without
@@ -94,6 +109,9 @@ fn read_config_locked(path: &Path) -> Result<Option<(GatewayConfig, bool)>, Stri
     let needs_migration = stored_version < GATEWAY_CONFIG_SCHEMA_VERSION;
     if needs_migration {
         write_pre_schema5_backup(path, &raw);
+        if stored_version < PRE_SCHEMA11_BACKUP_BOUNDARY {
+            write_raw_backup(path, &raw, PRE_SCHEMA11_BACKUP_SUFFIX);
+        }
         super::migration::migrate_legacy_config(&mut value, stored_version);
         if let Some(object) = value.as_object_mut() {
             object.insert(
