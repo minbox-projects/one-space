@@ -1,7 +1,7 @@
 {
   "name": "OneSpace",
   "private": true,
-  "version": "0.2.1-beta.5",
+  "version": "0.2.1-beta.6",
   "type": "module",
   "engines": {
     "node": ">=26.0.0"
