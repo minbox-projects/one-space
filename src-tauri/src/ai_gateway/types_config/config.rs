@@ -38,8 +38,12 @@ use super::terminal::TerminalSyncRecord;
 /// replaces the single legacy CommandCode template with the plan-scoped
 /// `commandcode-max` identity, rebinding its providers, persisted template
 /// snapshots and deleted-template ids while preserving user-maintained fields
-/// and customized template names.
-pub const GATEWAY_CONFIG_SCHEMA_VERSION: u32 = 10;
+/// and customized template names. Version 11 replaces the pre-change default
+/// local aliases of the built-in `qianfan-token-plan-openai` template with the
+/// shared upstream model ids in its persisted snapshot, its bound providers and
+/// the pools that reference them, skipping a rename that would collide with an
+/// existing local id in the same provider.
+pub const GATEWAY_CONFIG_SCHEMA_VERSION: u32 = 11;
 
 /// Persisted AI Gateway configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -10,7 +10,8 @@
 //! persisted built-in OpenCode Zen Free template snapshot repointed to its
 //! declared sidecar transport, given its canonical model-list URL and moved to
 //! the official inference base, and every legacy CommandCode identity rebound to
-//! the plan-scoped CommandCode Max template; a usage
+//! the plan-scoped CommandCode Max template, and the pre-change Qianfan OpenAI
+//! default local aliases replaced by their shared upstream model ids; a usage
 //! database older than [`USAGE_DB_VERSION`] has its legacy `cancelled` rows
 //! deleted once (version below 1), then gains the durable provider/day summary
 //! tables, the one-shot retained-row backfill and the continuity boundary
@@ -70,6 +71,36 @@ const OPENCODE_ZEN_FREE_INFERENCE_BASE_URL: &str = "https://opencode.ai/inferenc
 const LEGACY_COMMANDCODE_TEMPLATE_ID: &str = "commandcode";
 /// CommandCode Max plan template identity the legacy binding moves to.
 const COMMANDCODE_MAX_TEMPLATE_ID: &str = "commandcode-max";
+/// Built-in Qianfan Token Plan (OpenAI) template identity. The schema-11 gate
+/// replaces the pre-change default local aliases of its persisted snapshot,
+/// bound providers and referencing pools with the shared upstream model ids.
+/// This migration module is the only non-test production source allowed to name
+/// the legacy aliases.
+const QIANFAN_OPENAI_TEMPLATE_ID: &str = "qianfan-token-plan-openai";
+/// The pre-change `(upstream_model, old_alias)` pairs of the built-in Qianfan
+/// Token Plan (OpenAI) template, superseded by the shared upstream model ids.
+const QIANFAN_OPENAI_OLD_ALIASES: [(&str, &str); 11] = [
+    ("glm-5.1", "qianfan-tp-glm-5-1"),
+    ("glm-5.2", "qianfan-tp-glm-5-2"),
+    ("glm-5.3", "qianfan-tp-glm-5-3"),
+    ("glm-5.3-flash", "qianfan-tp-glm-5-3-flash"),
+    ("deepseek-v4-pro", "qianfan-tp-deepseek-v4-pro"),
+    (
+        "deepseek-v4-flash-0731",
+        "qianfan-tp-deepseek-v4-flash-0731",
+    ),
+    ("deepseek-v4-pro-0813", "qianfan-tp-deepseek-v4-pro-0813"),
+    ("deepseek-v4.1-flash", "qianfan-tp-deepseek-v4-1-flash"),
+    (
+        "deepseek-v4.1-flash-1017",
+        "qianfan-tp-deepseek-v4-1-flash-1017",
+    ),
+    (
+        "ernie-5.5-flash-preview",
+        "qianfan-tp-ernie-5-5-flash-preview",
+    ),
+    ("ernie-light-dt-1.0", "qianfan-tp-ernie-light-dt-1-0"),
+];
 /// Exact default display name of the legacy CommandCode template. Only this
 /// exact value is renamed; a customized name is preserved.
 const LEGACY_COMMANDCODE_TEMPLATE_NAME: &str = "CommandCode";
@@ -86,6 +117,9 @@ const PROVIDERS_FIELD: &str = "providers";
 const PROVIDER_TEMPLATES_FIELD: &str = "provider_templates";
 const MAPPINGS_FIELD: &str = "mappings";
 const ID_FIELD: &str = "id";
+const PROVIDER_ID_FIELD: &str = "provider_id";
+const CANDIDATES_FIELD: &str = "candidates";
+const MODELS_FIELD: &str = "models";
 const TRANSPORT_STRATEGY_FIELD: &str = "transport_strategy";
 /// Declared transport of the built-in OpenCode Zen Free template. A snapshot
 /// saved before the template declared it, or saved with the legacy direct value,
@@ -724,6 +758,227 @@ fn migrate_commandcode_to_max(object: &mut Map<String, Value>) -> bool {
     changed
 }
 
+/// The old alias the built-in Qianfan OpenAI template used for `upstream`.
+fn qianfan_old_alias_for_upstream(upstream: &str) -> Option<&'static str> {
+    QIANFAN_OPENAI_OLD_ALIASES
+        .iter()
+        .find(|(model, _)| *model == upstream)
+        .map(|(_, alias)| *alias)
+}
+
+/// The upstream model a Qianfan OpenAI old alias stood for.
+fn qianfan_upstream_for_old_alias(alias: &str) -> Option<&'static str> {
+    QIANFAN_OPENAI_OLD_ALIASES
+        .iter()
+        .find(|(_, old_alias)| *old_alias == alias)
+        .map(|(upstream, _)| *upstream)
+}
+
+/// Replace the pre-change default local aliases of the built-in Qianfan Token
+/// Plan (OpenAI) template with the shared upstream model ids. A persisted
+/// `provider_templates` snapshot whose embedded `template.id` is the built-in id
+/// rewrites each model `local_model` that exactly equals the old alias of its
+/// matching upstream model. Each provider bound to the built-in id rewrites the
+/// same mapping pair, but skips a rename whose target local id is already used
+/// by another mapping in that provider. A pool candidate changes only when its
+/// provider belongs to such a provider and its exact `(local_model,
+/// upstream_model)` pair had its provider mapping renamed; a fallback entry
+/// changes only when its alias target was produced by an applied rename.
+/// Fallbacks are deduplicated with the first occurrence kept only when this
+/// transform modified that pool's list. Every other field is preserved.
+/// Idempotent: a rewritten value no longer equals an old alias.
+fn migrate_qianfan_openai_shared_local_ids(object: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+
+    if let Some(states) = object
+        .get_mut(PROVIDER_TEMPLATES_FIELD)
+        .and_then(Value::as_array_mut)
+    {
+        for state in states.iter_mut() {
+            let Some(state) = state.as_object_mut() else {
+                continue;
+            };
+            let Some(template) = state.get_mut(TEMPLATE_FIELD).and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            if template.get(ID_FIELD).and_then(Value::as_str) != Some(QIANFAN_OPENAI_TEMPLATE_ID) {
+                continue;
+            }
+            let Some(models) = template.get_mut(MODELS_FIELD).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for model in models.iter_mut() {
+                let Some(model) = model.as_object_mut() else {
+                    continue;
+                };
+                let Some(upstream) = model.get(UPSTREAM_MODEL_FIELD).and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(old_alias) = qianfan_old_alias_for_upstream(upstream) else {
+                    continue;
+                };
+                if model.get(LOCAL_MODEL_FIELD).and_then(Value::as_str) != Some(old_alias) {
+                    continue;
+                }
+                model.insert(
+                    LOCAL_MODEL_FIELD.to_string(),
+                    Value::String(upstream.to_string()),
+                );
+                changed = true;
+            }
+        }
+    }
+
+    let mut qianfan_providers: HashSet<String> = HashSet::new();
+    let mut applied_renames: HashSet<(String, String)> = HashSet::new();
+    let mut applied_targets: HashSet<String> = HashSet::new();
+
+    if let Some(providers) = object
+        .get_mut(PROVIDERS_FIELD)
+        .and_then(Value::as_array_mut)
+    {
+        for provider in providers.iter_mut() {
+            let Some(provider) = provider.as_object_mut() else {
+                continue;
+            };
+            if provider.get(TEMPLATE_ID_FIELD).and_then(Value::as_str)
+                != Some(QIANFAN_OPENAI_TEMPLATE_ID)
+            {
+                continue;
+            }
+            let Some(provider_id) = provider
+                .get(ID_FIELD)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            qianfan_providers.insert(provider_id.clone());
+            let Some(mappings) = provider
+                .get_mut(MAPPINGS_FIELD)
+                .and_then(Value::as_array_mut)
+            else {
+                continue;
+            };
+            let mut used: HashSet<String> = mappings
+                .iter()
+                .filter_map(|mapping| {
+                    mapping
+                        .get(LOCAL_MODEL_FIELD)
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .collect();
+            for mapping in mappings.iter_mut() {
+                let Some(mapping) = mapping.as_object_mut() else {
+                    continue;
+                };
+                let Some(upstream) = mapping
+                    .get(UPSTREAM_MODEL_FIELD)
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                else {
+                    continue;
+                };
+                let Some(old_alias) = qianfan_old_alias_for_upstream(&upstream) else {
+                    continue;
+                };
+                if mapping.get(LOCAL_MODEL_FIELD).and_then(Value::as_str) != Some(old_alias) {
+                    continue;
+                }
+                if used.contains(&upstream) {
+                    continue;
+                }
+                mapping.insert(
+                    LOCAL_MODEL_FIELD.to_string(),
+                    Value::String(upstream.clone()),
+                );
+                used.insert(upstream.clone());
+                applied_renames.insert((provider_id.clone(), upstream.clone()));
+                applied_targets.insert(upstream);
+                changed = true;
+            }
+        }
+    }
+
+    if let Some(pools) = object
+        .get_mut(MODEL_POOLS_FIELD)
+        .and_then(Value::as_array_mut)
+    {
+        for pool in pools.iter_mut() {
+            let Some(pool) = pool.as_object_mut() else {
+                continue;
+            };
+            if let Some(candidates) = pool.get_mut(CANDIDATES_FIELD).and_then(Value::as_array_mut) {
+                for candidate in candidates.iter_mut() {
+                    let Some(candidate) = candidate.as_object_mut() else {
+                        continue;
+                    };
+                    let Some(provider_id) =
+                        candidate.get(PROVIDER_ID_FIELD).and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    if !qianfan_providers.contains(provider_id) {
+                        continue;
+                    }
+                    let Some(upstream) =
+                        candidate.get(UPSTREAM_MODEL_FIELD).and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    let Some(old_alias) = qianfan_old_alias_for_upstream(upstream) else {
+                        continue;
+                    };
+                    if candidate.get(LOCAL_MODEL_FIELD).and_then(Value::as_str) != Some(old_alias) {
+                        continue;
+                    }
+                    if !applied_renames.contains(&(provider_id.to_string(), upstream.to_string())) {
+                        continue;
+                    }
+                    candidate.insert(
+                        LOCAL_MODEL_FIELD.to_string(),
+                        Value::String(upstream.to_string()),
+                    );
+                    changed = true;
+                }
+            }
+            let Some(fallbacks) = pool
+                .get_mut(POOL_FALLBACK_MODELS_FIELD)
+                .and_then(Value::as_array_mut)
+            else {
+                continue;
+            };
+            let mut pool_changed = false;
+            for fallback in fallbacks.iter_mut() {
+                let Some(alias) = fallback.as_str() else {
+                    continue;
+                };
+                let Some(upstream) = qianfan_upstream_for_old_alias(alias) else {
+                    continue;
+                };
+                if !applied_targets.contains(upstream) {
+                    continue;
+                }
+                *fallback = Value::String(upstream.to_string());
+                pool_changed = true;
+            }
+            if pool_changed {
+                let mut seen: HashSet<String> = HashSet::new();
+                fallbacks.retain(|entry| {
+                    entry
+                        .as_str()
+                        .map_or(true, |value| seen.insert(value.to_string()))
+                });
+                changed = true;
+            }
+        }
+    }
+
+    changed
+}
+
 /// Legacy provider-level single credential field, superseded by the ordered
 /// `keys` pool. This is the only non-test production source allowed to name it.
 const LEGACY_SINGLE_KEY_FIELD: &str = "api_key";
@@ -863,74 +1118,92 @@ fn remove_legacy_gateway_proxy_url(object: &mut Map<String, Value>) -> bool {
 /// proxy URL is removed; the canonical OpenCode Zen Free template snapshot is
 /// repointed to the sidecar transport and given its canonical `models_url` when
 /// missing or blank, then repoints the canonical OpenCode Zen Free template and
-/// its bound providers from the legacy `/zen/v1` base to the inference base; and
+/// its bound providers from the legacy `/zen/v1` base to the inference base;
 /// every legacy CommandCode identity is rebound to the `commandcode-max` plan
-/// template. A schema-5 value skips every earlier gate, drops the obsolete proxy
-/// URL, repairs the transport and `models_url`, then the base URL; a schema-6
-/// value repairs the transport, `models_url` and base URL; a schema-7 value
-/// repairs the `models_url` and base URL; a schema-8 value only repoints the base
-/// URL; a schema-9 value only rebinds the CommandCode identities; a schema-10 or
-/// newer value is untouched. Missing fields are tolerated so a legacy shape can
-/// never fail the whole parse.
+/// template; and the pre-change Qianfan OpenAI default local aliases become the
+/// shared upstream model ids. A schema-5 value skips every earlier gate, drops
+/// the obsolete proxy URL, repairs the transport and `models_url`, then the base
+/// URL; a schema-6 value repairs the transport, `models_url` and base URL; a
+/// schema-7 value repairs the `models_url` and base URL; a schema-8 value only
+/// repoints the base URL; a schema-9 value only rebinds the CommandCode
+/// identities; a schema-10 value only replaces the Qianfan OpenAI aliases; a
+/// schema-11 or newer value is untouched. Missing fields are tolerated so a
+/// legacy shape can never fail the whole parse.
 pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_version: u32) -> bool {
     if !config.is_object() {
         return false;
     }
-    if stored_version >= 10 {
+    if stored_version >= 11 {
         // Current and future files already carry the delivered shape; never
         // rerun a migration or downgrade their version.
         return false;
     }
-    if stored_version >= 9 {
-        // A schema-9 file already completed every earlier gate. Advancing it to
-        // schema 10 only rebinds the legacy CommandCode identities to the
-        // CommandCode Max plan template.
+    if stored_version >= 10 {
+        // A schema-10 file already completed every earlier gate. Advancing it to
+        // schema 11 only replaces the Qianfan OpenAI default local aliases with
+        // their shared upstream model ids.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
-        return migrate_commandcode_to_max(object);
+        return migrate_qianfan_openai_shared_local_ids(object);
+    }
+    if stored_version >= 9 {
+        // A schema-9 file already completed every earlier gate. Advancing it to
+        // schema 11 rebinds the legacy CommandCode identities to the CommandCode
+        // Max plan template and replaces the Qianfan OpenAI default aliases.
+        let object = config
+            .as_object_mut()
+            .expect("config was checked to be an object");
+        let changed = migrate_commandcode_to_max(object);
+        return changed | migrate_qianfan_openai_shared_local_ids(object);
     }
     if stored_version >= 8 {
         // A schema-8 file already completed every earlier gate. Advancing it to
-        // schema 10 only repoints the canonical OpenCode Zen Free upstream base
-        // and rebinds the legacy CommandCode identities; it never reapplies an
-        // earlier migration.
+        // schema 11 repoints the canonical OpenCode Zen Free upstream base,
+        // rebinds the legacy CommandCode identities and replaces the Qianfan
+        // OpenAI default aliases; it never reapplies an earlier migration.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
         let changed = migrate_opencode_zen_free_inference_base_url(object);
-        return changed | migrate_commandcode_to_max(object);
+        let changed = changed | migrate_commandcode_to_max(object);
+        return changed | migrate_qianfan_openai_shared_local_ids(object);
     }
     if stored_version >= 7 {
         // A schema-7 file already completed every earlier gate. Advancing it to
-        // schema 10 repairs the canonical OpenCode Zen Free template `models_url`
-        // and base URL, then rebinds the legacy CommandCode identities, without
-        // reapplying an earlier migration.
+        // schema 11 repairs the canonical OpenCode Zen Free template `models_url`
+        // and base URL, rebinds the legacy CommandCode identities and replaces
+        // the Qianfan OpenAI default aliases, without reapplying an earlier
+        // migration.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
         let changed = migrate_opencode_zen_free_template_models_url(object);
         let changed = changed | migrate_opencode_zen_free_inference_base_url(object);
-        return changed | migrate_commandcode_to_max(object);
+        let changed = changed | migrate_commandcode_to_max(object);
+        return changed | migrate_qianfan_openai_shared_local_ids(object);
     }
     if stored_version >= 6 {
         // A schema-6 file already completed every earlier gate. Advancing it to
-        // schema 10 repairs the canonical OpenCode Zen Free template transport,
-        // `models_url` and base URL, then rebinds the legacy CommandCode
-        // identities, without reapplying an earlier binding migration.
+        // schema 11 repairs the canonical OpenCode Zen Free template transport,
+        // `models_url` and base URL, rebinds the legacy CommandCode identities
+        // and replaces the Qianfan OpenAI default aliases, without reapplying an
+        // earlier binding migration.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
         let changed = migrate_opencode_zen_free_template_transport(object);
         let changed = changed | migrate_opencode_zen_free_template_models_url(object);
         let changed = changed | migrate_opencode_zen_free_inference_base_url(object);
-        return changed | migrate_commandcode_to_max(object);
+        let changed = changed | migrate_commandcode_to_max(object);
+        return changed | migrate_qianfan_openai_shared_local_ids(object);
     }
     if stored_version >= 5 {
         // A schema-5 file already completed every earlier gate. Advancing it to
-        // schema 10 removes only the obsolete gateway-local proxy URL, repairs
+        // schema 11 removes only the obsolete gateway-local proxy URL, repairs
         // the canonical OpenCode Zen Free template transport, `models_url` and
-        // base URL, and rebinds the legacy CommandCode identities.
+        // base URL, rebinds the legacy CommandCode identities and replaces the
+        // Qianfan OpenAI default aliases.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
@@ -938,7 +1211,8 @@ pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_ve
         let changed = changed | migrate_opencode_zen_free_template_transport(object);
         let changed = changed | migrate_opencode_zen_free_template_models_url(object);
         let changed = changed | migrate_opencode_zen_free_inference_base_url(object);
-        return changed | migrate_commandcode_to_max(object);
+        let changed = changed | migrate_commandcode_to_max(object);
+        return changed | migrate_qianfan_openai_shared_local_ids(object);
     }
     // The schema-3 Zen-to-Go identity migration runs first so reachability and
     // price scoping see the migrated provider bindings and mappings.
@@ -953,7 +1227,8 @@ pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_ve
         let changed = changed | migrate_opencode_zen_free_template_transport(object);
         let changed = changed | migrate_opencode_zen_free_template_models_url(object);
         let changed = changed | migrate_opencode_zen_free_inference_base_url(object);
-        changed | migrate_commandcode_to_max(object)
+        let changed = changed | migrate_commandcode_to_max(object);
+        changed | migrate_qianfan_openai_shared_local_ids(object)
     };
     let reachable = reachable_provider_models(config);
     let Some(object) = config.as_object_mut() else {
