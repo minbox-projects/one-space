@@ -136,6 +136,35 @@ pub struct UsageLogRecord {
     /// `None` for ordinary/historical rows and for a synthetic no-attempt row.
     #[serde(default)]
     pub native_reasoning: Option<NativeReasoningSnapshot>,
+    /// API protocol the client request spoke, recorded once per request row.
+    /// `None` only for historical rows written before protocol storage existed.
+    #[serde(default)]
+    pub ingress_protocol: Option<UpstreamProtocol>,
+    /// Effective API protocol this attempt actually sent upstream. Each attempt
+    /// row carries its own single value; `None` for a synthetic row with no
+    /// upstream attempt and for historical rows.
+    #[serde(default)]
+    pub upstream_protocol: Option<UpstreamProtocol>,
+}
+
+/// Canonical token persisted in a nullable protocol column.
+pub(in crate::ai_gateway) fn protocol_token(protocol: UpstreamProtocol) -> &'static str {
+    match protocol {
+        UpstreamProtocol::ChatCompletions => "chat_completions",
+        UpstreamProtocol::Responses => "responses",
+        UpstreamProtocol::AnthropicMessages => "anthropic_messages",
+    }
+}
+
+/// Parse a persisted protocol token. An unknown or absent token stays absent;
+/// the value is never inferred from configuration or model names.
+pub(in crate::ai_gateway) fn parse_protocol_token(token: &str) -> Option<UpstreamProtocol> {
+    match token {
+        "chat_completions" => Some(UpstreamProtocol::ChatCompletions),
+        "responses" => Some(UpstreamProtocol::Responses),
+        "anthropic_messages" => Some(UpstreamProtocol::AnthropicMessages),
+        _ => None,
+    }
 }
 
 /// Validate a user-provided retention value: only 1-365 days are accepted.

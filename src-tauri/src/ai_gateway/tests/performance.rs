@@ -67,6 +67,8 @@ fn attempt_record(request: usize, attempt: usize, base_ms: i64) -> UsageLogRecor
         native_reasoning: None,
         first_token_ms: None,
         avg_tps: None,
+        ingress_protocol: None,
+        upstream_protocol: None,
     }
 }
 

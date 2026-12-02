@@ -947,6 +947,8 @@ fn append_record(request: usize, attempt: usize, base_ms: i64) -> UsageLogRecord
         avg_tps: None,
         resolved_reasoning_effort: None,
         native_reasoning: None,
+        ingress_protocol: None,
+        upstream_protocol: None,
     }
 }
 
@@ -1035,6 +1037,8 @@ fn usage_record(index: usize, providers: usize, models: usize, days: usize, now_
         avg_tps: None,
         resolved_reasoning_effort: None,
         native_reasoning: None,
+        ingress_protocol: None,
+        upstream_protocol: None,
     }
 }
 
@@ -1273,6 +1277,8 @@ fn history_record(day_index: usize, now_ms: i64) -> UsageLogRecord {
         avg_tps: None,
         resolved_reasoning_effort: None,
         native_reasoning: None,
+        ingress_protocol: None,
+        upstream_protocol: None,
     }
 }
 

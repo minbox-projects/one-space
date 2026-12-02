@@ -493,6 +493,16 @@ export interface UsageLogRecord {
   /** Reasoning effort level (e.g. "low", "medium", "high") requested by client; null/absent when none was specified. */
   reasoning_effort?: string | null;
   /**
+   * API protocol the client used for this request. Absent or `null` on
+   * historical rows; never inferred from current configuration.
+   */
+  ingress_protocol?: GatewayUpstreamProtocol | null;
+  /**
+   * API protocol actually used by this attempt's upstream request. Absent or
+   * `null` when no upstream attempt occurred and on historical rows.
+   */
+  upstream_protocol?: GatewayUpstreamProtocol | null;
+  /**
    * Pool-only resolved preference (`low`..`none` or `auto`). Absent/`null` for
    * ordinary or historical rows; never inferred from the requested value.
    */

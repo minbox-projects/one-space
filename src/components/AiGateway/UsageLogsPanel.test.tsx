@@ -3472,5 +3472,165 @@ describe("UsageLogsPanel 池尝试推理证据展示（Step 4）", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// One request-log protocol tag per row. The tag reads one short label for
+// same-protocol forwarding and both labels joined by an arrow for conversion;
+// its associated tooltip explains the client and upstream endpoints. The
+// fixture cast matches the pool-record style so protocol fields may be absent
+// from the DTO before implementation.
+// ---------------------------------------------------------------------------
+
+const PROTOCOL_TAG_TEST_ID = "gateway-log-protocol-tag";
+
+function protocolRecord(overrides: Record<string, unknown>): UsageLogRecord {
+  return { ...record(), ...overrides } as UsageLogRecord;
+}
+
+function protocolControl(row: HTMLElement): HTMLElement {
+  return within(row).getByTestId(PROTOCOL_TAG_TEST_ID);
+}
+
+function protocolTooltip(row: HTMLElement): HTMLElement {
+  const control = protocolControl(row);
+  const detailId = control.getAttribute("aria-describedby");
+  const detail = detailId ? document.getElementById(detailId) : null;
+  if (!(detail instanceof HTMLElement)) {
+    throw new Error("protocol tag has no associated tooltip");
+  }
+  return detail;
+}
+
+function mockProtocolRecords(records: UsageLogRecord[]) {
+  invokeMock.mockImplementation(async (command: string) => {
+    if (command !== "ai_gateway_request_logs") {
+      throw new Error(`Unhandled command: ${command}`);
+    }
+    return page({ total: records.length, records });
+  });
+}
+
+describe("UsageLogsPanel 接口协议标签与流转提示", () => {
+  beforeEach(async () => {
+    resetTauriMocks();
+    await i18n.changeLanguage("en");
+  });
+
+  it("同协议行只显示一个 Chat 标签，提示直接转发且两端都是 Chat 端点", async () => {
+    const user = userEvent.setup();
+    mockProtocolRecords([
+      protocolRecord({
+        timestamp_ms: Date.UTC(2026, 8, 17, 5, 0),
+        local_model: "same-protocol",
+        ingress_protocol: "chat_completions",
+        upstream_protocol: "chat_completions",
+      }),
+    ]);
+
+    renderWithProviders(<UsageLogsPanel />);
+    const row = await screen.findByTestId("ai-gateway-logs-row");
+
+    const tags = within(row).getAllByTestId(PROTOCOL_TAG_TEST_ID);
+    expect(tags).toHaveLength(1);
+    expect(tags[0]).toHaveTextContent(i18n.t("aiGatewayLogsProtocolChat"));
+    expect(tags[0]).not.toHaveTextContent("→");
+    expect(tags[0]).toHaveAccessibleName();
+    expectKeyboardFocusable(tags[0]);
+
+    await user.hover(tags[0]);
+    const detail = protocolTooltip(row);
+    expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocol"));
+    expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocolForwarded"));
+    expect(
+      (detail.textContent?.match(/\/chat\/completions/g) ?? []).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("转换行显示 Chat → Responses，悬停与键盘聚焦都展示客户端、转换与上游端点", async () => {
+    const user = userEvent.setup();
+    mockProtocolRecords([
+      protocolRecord({
+        timestamp_ms: Date.UTC(2026, 8, 17, 5, 0),
+        local_model: "converted-protocol",
+        ingress_protocol: "chat_completions",
+        upstream_protocol: "responses",
+      }),
+    ]);
+
+    renderWithProviders(<UsageLogsPanel />);
+    const row = await screen.findByTestId("ai-gateway-logs-row");
+    const control = protocolControl(row);
+
+    expect(within(row).getAllByTestId(PROTOCOL_TAG_TEST_ID)).toHaveLength(1);
+    expect(control).toHaveTextContent(
+      `${i18n.t("aiGatewayLogsProtocolChat")} → ${i18n.t("aiGatewayLogsProtocolResponses")}`,
+    );
+    expect(control).toHaveAccessibleName();
+    expectKeyboardFocusable(control);
+
+    await user.hover(control);
+    let detail = protocolTooltip(row);
+    expect(detail).toHaveTextContent(
+      i18n.t("aiGatewayLogsProtocolClientEndpoint", { endpoint: "/chat/completions" }),
+    );
+    expect(detail).toHaveTextContent("/chat/completions");
+    expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocolConverted"));
+    expect(detail).toHaveTextContent(
+      i18n.t("aiGatewayLogsProtocolUpstreamEndpoint", { endpoint: "/responses" }),
+    );
+    expect(detail).toHaveTextContent("/responses");
+
+    control.focus();
+    expect(control).toHaveFocus();
+    detail = protocolTooltip(row);
+    expect(detail).toHaveTextContent("/chat/completions");
+    expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocolConverted"));
+    expect(detail).toHaveTextContent("/responses");
+  });
+
+  it("合成行只显示 Chat 标签，并说明没有上游尝试", async () => {
+    mockProtocolRecords([
+      protocolRecord({
+        timestamp_ms: Date.UTC(2026, 8, 17, 5, 0),
+        local_model: "synthetic-protocol",
+        ingress_protocol: "chat_completions",
+        upstream_protocol: null,
+      }),
+    ]);
+
+    renderWithProviders(<UsageLogsPanel />);
+    const row = await screen.findByTestId("ai-gateway-logs-row");
+    const control = protocolControl(row);
+
+    expect(control).toHaveTextContent(i18n.t("aiGatewayLogsProtocolChat"));
+    expect(control).not.toHaveTextContent("→");
+    const detail = protocolTooltip(row);
+    expect(detail).toHaveTextContent("/chat/completions");
+    expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocolNoUpstream"));
+    expect(detail).not.toHaveTextContent(i18n.t("aiGatewayLogsProtocolUpstreamEndpoint"));
+  });
+
+  it("历史行缺少两个协议字段时不渲染协议标签", async () => {
+    mockProtocolRecords([
+      protocolRecord({ timestamp_ms: Date.UTC(2026, 8, 17, 5, 0), local_model: "legacy-protocol" }),
+      protocolRecord({
+        timestamp_ms: Date.UTC(2026, 8, 17, 4, 0),
+        local_model: "null-protocol",
+        ingress_protocol: null,
+        upstream_protocol: null,
+      }),
+    ]);
+
+    renderWithProviders(<UsageLogsPanel />);
+    await screen.findByTestId("ai-gateway-logs-ungrouped");
+    const rows = within(screen.getByTestId("ai-gateway-logs-ungrouped")).getAllByTestId(
+      "ai-gateway-logs-row",
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(within(row).queryByTestId(PROTOCOL_TAG_TEST_ID)).not.toBeInTheDocument();
+    }
+  });
+});
+
 
 

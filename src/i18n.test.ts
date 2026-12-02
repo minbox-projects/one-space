@@ -1452,3 +1452,81 @@ describe("File Sharing public tunnel 国际化键", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Request-log protocol tag: one tag per row plus a hover/focus flow tooltip.
+// RED assertions pin both locale bundles and both sorted key manifests.
+// ---------------------------------------------------------------------------
+
+const REQUEST_LOG_PROTOCOL_COPY: Record<string, Record<"en" | "zh", string>> = {
+  aiGatewayLogsProtocol: { en: "API protocol", zh: "接口协议" },
+  aiGatewayLogsProtocolChat: { en: "Chat", zh: "Chat" },
+  aiGatewayLogsProtocolResponses: { en: "Responses", zh: "Responses" },
+  aiGatewayLogsProtocolClientEndpoint: {
+    en: "Client request: {{endpoint}}",
+    zh: "客户端请求：{{endpoint}}",
+  },
+  aiGatewayLogsProtocolForwarded: {
+    en: "Forwarded directly without protocol conversion",
+    zh: "直接转发，未做协议转换",
+  },
+  aiGatewayLogsProtocolConverted: {
+    en: "Protocol converted",
+    zh: "协议已转换",
+  },
+  aiGatewayLogsProtocolUpstreamEndpoint: {
+    en: "Upstream request: {{endpoint}}",
+    zh: "上游请求：{{endpoint}}",
+  },
+  aiGatewayLogsProtocolNoUpstream: {
+    en: "No upstream attempt occurred",
+    zh: "未发起上游请求",
+  },
+};
+
+describe("AI 网关请求日志接口协议标签国际化键", () => {
+  it.each(["en", "zh"] as const)("为 %s 提供协议标签与流转提示的精确文案", (language) => {
+    for (const [key, copy] of Object.entries(REQUEST_LOG_PROTOCOL_COPY)) {
+      const translation = i18n.getResource(language, "translation", key);
+      expect(typeof translation, `${language}:${key} 应为字符串`).toBe("string");
+      expect(translation, `${language}:${key} 文案不匹配`).toBe(copy[language]);
+    }
+  });
+
+  it.each(["en", "zh"] as const)(
+    "为 %s 的协议端点提示保留 {{endpoint}} 并正常插值",
+    async (language) => {
+      await i18n.changeLanguage(language);
+      for (const key of [
+        "aiGatewayLogsProtocolClientEndpoint",
+        "aiGatewayLogsProtocolUpstreamEndpoint",
+      ]) {
+        const raw = i18n.getResource(language, "translation", key) as string;
+        expect(raw, `${language}:${key} 应保留 {{endpoint}}`).toContain("{{endpoint}}");
+        const rendered = i18n.t(key, { endpoint: "/responses" });
+        expect(rendered, `${language}:${key} 插值后不应残留占位符`).not.toContain("{{");
+        expect(rendered).toContain("/responses");
+      }
+    },
+  );
+
+  it("新增协议标签键后 en 与 zh 的键路径集合仍完全一致", () => {
+    const enPaths = collectKeyPaths(resourceBundle("en"));
+    const zhPaths = collectKeyPaths(resourceBundle("zh"));
+    const enSet = new Set(enPaths);
+    const zhSet = new Set(zhPaths);
+    expect({
+      onlyEn: enPaths.filter((path) => !zhSet.has(path)),
+      onlyZh: zhPaths.filter((path) => !enSet.has(path)),
+    }).toEqual({ onlyEn: [], onlyZh: [] });
+  });
+
+  it("en_keys.txt 与 zh_keys.txt 收录全部协议标签键", () => {
+    const enKeys = readKeyListFile("en_keys.txt");
+    const zhKeys = readKeyListFile("zh_keys.txt");
+    for (const key of Object.keys(REQUEST_LOG_PROTOCOL_COPY)) {
+      expect(enKeys.has(key), `en_keys.txt 缺少 ${key}`).toBe(true);
+      expect(zhKeys.has(key), `zh_keys.txt 缺少 ${key}`).toBe(true);
+    }
+  });
+});
