@@ -17,9 +17,11 @@ import {
   getGatewayFirstTokenColorClass,
   getGatewayTpsColorClass,
   usageStatusTranslationKey,
+  type GatewayUpstreamProtocol,
   type UsageLogRecord,
 } from "@/lib/aiGateway";
 import { useCopyToClipboard } from "@/toolbox/useCopyToClipboard";
+import { protocolBadgeClass, protocolShortLabel } from "../gatewayShared";
 import { CostDetail } from "./CostDetail";
 import { LatencyMetricRow } from "./LatencyMetricRow";
 import {
@@ -36,6 +38,13 @@ type LogRecordRowProps = {
   index: number;
   recordCount: number;
   t: TFunction;
+};
+
+/** Request endpoint each API protocol family exposes. */
+const PROTOCOL_ENDPOINTS: Record<GatewayUpstreamProtocol, string> = {
+  chat_completions: "/chat/completions",
+  responses: "/responses",
+  anthropic_messages: "/messages",
 };
 
 export function LogRecordRow({
@@ -196,6 +205,76 @@ export function LogRecordRow({
               {item.reasoning_effort}
             </span>
           ) : null}
+          {(() => {
+            const ingress = item.ingress_protocol ?? null;
+            const upstream = item.upstream_protocol ?? null;
+            if (!ingress && !upstream) return null;
+            const converted = !!(ingress && upstream && ingress !== upstream);
+            const label = converted
+              ? `${protocolShortLabel(ingress)} → ${protocolShortLabel(upstream)}`
+              : protocolShortLabel(ingress ?? upstream);
+            const detailId = `ai-gateway-logs-protocol-detail-${item.timestamp_ms}-${index}`;
+            return (
+              <div className="relative group inline-flex items-center group-hover:z-50 focus-within:z-50">
+                <button
+                  type="button"
+                  data-testid="gateway-log-protocol-tag"
+                  aria-label={`${t("aiGatewayLogsProtocol", "API protocol")}: ${label}`}
+                  aria-describedby={detailId}
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-normal leading-none shrink-0 cursor-help focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/40 ${protocolBadgeClass(
+                    upstream ?? ingress,
+                    { bordered: true },
+                  )}`}
+                >
+                  {label}
+                </button>
+                <div
+                  id={detailId}
+                  role="tooltip"
+                  data-testid="ai-gateway-logs-protocol-detail"
+                  className="pointer-events-none absolute left-0 top-full z-50 mt-1 hidden w-max min-w-[200px] max-w-[320px] flex-col gap-1 rounded-md border bg-popover p-2.5 text-left text-xs text-popover-foreground shadow-lg group-hover:flex group-focus-within:flex"
+                >
+                  <div className="border-b pb-1 text-[11px] font-semibold text-muted-foreground">
+                    {t("aiGatewayLogsProtocol", "API protocol")}
+                  </div>
+                  {ingress ? (
+                    <div className="text-[11px]">
+                      {t(
+                        "aiGatewayLogsProtocolClientEndpoint",
+                        "Client request: {{endpoint}}",
+                        { endpoint: PROTOCOL_ENDPOINTS[ingress] },
+                      )}
+                    </div>
+                  ) : null}
+                  {converted ? (
+                    <div className="text-[11px] text-muted-foreground">
+                      {t("aiGatewayLogsProtocolConverted", "Protocol converted")}
+                    </div>
+                  ) : ingress && upstream ? (
+                    <div className="text-[11px] text-muted-foreground">
+                      {t(
+                        "aiGatewayLogsProtocolForwarded",
+                        "Forwarded directly without protocol conversion",
+                      )}
+                    </div>
+                  ) : upstream ? null : (
+                    <div className="text-[11px] text-muted-foreground">
+                      {t("aiGatewayLogsProtocolNoUpstream", "No upstream attempt occurred")}
+                    </div>
+                  )}
+                  {upstream ? (
+                    <div className="text-[11px]">
+                      {t(
+                        "aiGatewayLogsProtocolUpstreamEndpoint",
+                        "Upstream request: {{endpoint}}",
+                        { endpoint: PROTOCOL_ENDPOINTS[upstream] },
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })()}
         </div>
         {(() => {
           const resolved = item.resolved_reasoning_effort?.trim() ?? "";

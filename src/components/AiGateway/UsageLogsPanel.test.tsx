@@ -3569,10 +3569,14 @@ describe("UsageLogsPanel 接口协议标签与流转提示", () => {
 
     await user.hover(control);
     let detail = protocolTooltip(row);
-    expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocolClientEndpoint"));
+    expect(detail).toHaveTextContent(
+      i18n.t("aiGatewayLogsProtocolClientEndpoint", { endpoint: "/chat/completions" }),
+    );
     expect(detail).toHaveTextContent("/chat/completions");
     expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocolConverted"));
-    expect(detail).toHaveTextContent(i18n.t("aiGatewayLogsProtocolUpstreamEndpoint"));
+    expect(detail).toHaveTextContent(
+      i18n.t("aiGatewayLogsProtocolUpstreamEndpoint", { endpoint: "/responses" }),
+    );
     expect(detail).toHaveTextContent("/responses");
 
     control.focus();
