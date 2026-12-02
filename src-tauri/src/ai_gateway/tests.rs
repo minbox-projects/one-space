@@ -1309,6 +1309,67 @@ async fn forwards_chat_completions_path_body_and_provider_auth() {
 }
 
 #[tokio::test]
+async fn qianfan_openai_template_forwards_chat_completions_without_a_version_segment() {
+    let home = temp_home("qianfan-openai-path");
+    let port = free_port().await;
+    let (upstream_url, log) = spawn_mock_upstream(|_| {
+        MockReply::Json(
+            200,
+            json!({"id":"chatcmpl","choices":[{"message":{"role":"assistant","content":"ok"}}]}),
+        )
+    })
+    .await;
+
+    let mut config = GatewayConfig::default();
+    config.port = port;
+    config.keys.push(key_named("k1", "local-key"));
+    let mut provider = upstream_provider(
+        "p1",
+        "Qianfan Token Plan OpenAI",
+        &upstream_url,
+        "upstream-secret",
+        None,
+    );
+    provider.template_id = Some("qianfan-token-plan-openai".to_string());
+    provider.mappings = vec![mapping(
+        "qianfan-tp-deepseek-v4-1-flash",
+        "deepseek-v4.1-flash",
+        None,
+    )];
+    config.providers.push(provider);
+    super::storage::write_config(&config).unwrap();
+    super::runtime_http::start_server(None).await.unwrap();
+
+    let request_body = json!({
+        "model": "qianfan-tp-deepseek-v4-1-flash",
+        "messages": [{"role": "user", "content": "hello"}],
+    });
+    let (status, _content_type, text) = call_gateway(
+        port,
+        "POST",
+        "/v1/chat/completions",
+        &[("authorization", "Bearer local-key")],
+        Some(request_body),
+    )
+    .await;
+    assert_eq!(status, 200, "unexpected response: {text}");
+
+    let captured = log.lock().unwrap().clone();
+    assert_eq!(captured.len(), 1);
+    let sent: Value = serde_json::from_slice(&captured[0].body).unwrap();
+    assert_eq!(sent["model"], "deepseek-v4.1-flash");
+    assert_eq!(
+        captured[0].path,
+        "/chat/completions",
+        "unexpected upstream path: {}",
+        captured[0].path
+    );
+
+    super::runtime_http::stop_server().await.unwrap();
+    drop(home);
+}
+
+#[tokio::test]
 async fn unversioned_openai_paths_are_normalized_before_forwarding() {
     let home = temp_home("unversioned-paths");
     let port = free_port().await;
