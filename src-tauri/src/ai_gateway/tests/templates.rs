@@ -6878,7 +6878,12 @@ fn qianfan_personal_templates_ship_the_seed_chat_models() {
         ),
     ];
 
-    for (label, template) in [("openai", openai), ("anthropic", anthropic)] {
+    // The OpenAI template shares upstream ids as local ids; the Anthropic
+    // template keeps the `qianfan-tp-` local aliases.
+    for (label, template, shared_local) in [
+        ("openai", openai, true),
+        ("anthropic", anthropic, false),
+    ] {
         assert_eq!(
             template.models.len(),
             11,
@@ -6890,11 +6895,19 @@ fn qianfan_personal_templates_ship_the_seed_chat_models() {
                 .iter()
                 .find(|model| model.upstream_model == *upstream)
                 .unwrap_or_else(|| panic!("{label} template must contain {upstream}"));
-            assert_eq!(
-                model.local_model.as_deref(),
-                Some(*local),
-                "{label} {upstream} local_model"
-            );
+            if shared_local {
+                assert_eq!(
+                    model.local_model.as_deref(),
+                    None,
+                    "{label} {upstream} must not declare a local alias"
+                );
+            } else {
+                assert_eq!(
+                    model.local_model.as_deref(),
+                    Some(*local),
+                    "{label} {upstream} local_model"
+                );
+            }
             assert_eq!(
                 model.display_name.as_deref(),
                 Some(*display),
@@ -6914,6 +6927,64 @@ fn qianfan_personal_templates_ship_the_seed_chat_models() {
                 .all(|model| model.upstream_model != "unlimited-ocr-2"),
             "{label} template must not ship the unlimited-ocr-2 model"
         );
+    }
+}
+
+/// REQ: the OpenAI Qianfan template creates a provider whose mappings share
+/// upstream ids as local ids, with no `qianfan-tp-` alias, for enabled models.
+#[test]
+fn qianfan_openai_template_creates_shared_local_ids() {
+    let templates = builtin_templates().expect("built-in templates must parse");
+    let openai = templates
+        .iter()
+        .find(|template| template.id == "qianfan-token-plan-openai")
+        .expect("the qianfan-token-plan-openai template must exist")
+        .clone();
+
+    let mut config = GatewayConfig::default();
+    seed_template(&mut config, openai);
+
+    let provider = apply_create_provider_from_template(
+        &mut config,
+        "qianfan-token-plan-openai",
+        "",
+        "",
+        UpstreamProtocol::ChatCompletions,
+        "sk-test",
+        |_next| Ok(()),
+    )
+    .expect("a non-blank API key must create the provider");
+
+    assert!(
+        provider
+            .mappings
+            .iter()
+            .all(|mapping| !mapping.local_model.starts_with("qianfan-tp-")),
+        "no mapping may carry a qianfan-tp- local id"
+    );
+    assert!(
+        provider
+            .mappings
+            .iter()
+            .all(|mapping| mapping.local_model == mapping.upstream_model),
+        "every mapping must use the upstream model id as its local id"
+    );
+
+    let expected_enabled = [
+        "glm-5.3",
+        "glm-5.3-flash",
+        "deepseek-v4-pro",
+        "deepseek-v4.1-flash",
+    ];
+    assert_eq!(
+        provider.mappings.len(),
+        expected_enabled.len(),
+        "only the enabled seed models produce mappings"
+    );
+    for upstream in expected_enabled {
+        let mapping = find_mapping(&provider, upstream)
+            .unwrap_or_else(|| panic!("{upstream} mapping must be present"));
+        assert_eq!(mapping.local_model, upstream, "{upstream} local id");
     }
 }
 
