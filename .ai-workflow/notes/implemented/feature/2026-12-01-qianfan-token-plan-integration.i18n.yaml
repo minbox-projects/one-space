@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 # ai-workflow notes pairing --project <project-root> --write .ai-workflow/notes/implemented/feature/2026-12-01-qianfan-token-plan-integration.md
-2026-12-01-qianfan-token-plan-integration.md: 6f3531208251626a355c923e913b18fca4b21883
-2026-12-01-qianfan-token-plan-integration.zh.md: 3214403d9a1291c650d142b419a9a5354a3e7434
+2026-12-01-qianfan-token-plan-integration.md: c726aadc935b2d36e1f5a6cca2093c5bc09a0b5e
+2026-12-01-qianfan-token-plan-integration.zh.md: 55cd90d73cbcd02689c634a2a4c02f6b2d135a53
