@@ -2809,6 +2809,16 @@ async fn pool_reasoning_records_resolved_default_auto_and_synthetic_absence() {
     if synthetic.get("native_reasoning") != Some(&Value::Null) {
         failures.push(format!("a synthetic no-attempt row must carry a null snapshot: {synthetic}"));
     }
+    if synthetic.get("ingress_protocol").and_then(Value::as_str) != Some("chat_completions") {
+        failures.push(format!(
+            "a synthetic no-attempt row must record the Chat ingress protocol: {synthetic}"
+        ));
+    }
+    if synthetic.get("upstream_protocol") != Some(&Value::Null) {
+        failures.push(format!(
+            "a synthetic no-attempt row must carry a present-null upstream protocol: {synthetic}"
+        ));
+    }
     // REQ-006 only requires the native snapshot to be absent for a no-attempt
     // row; it does not require `resolved_reasoning_effort` to be absent, so the
     // synthetic row's resolved value is deliberately left unconstrained here.

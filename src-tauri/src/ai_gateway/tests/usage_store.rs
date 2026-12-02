@@ -956,3 +956,115 @@ fn additive_pool_evidence_columns_open_twice_without_rewriting_history() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+// AC-006 / AC-007: a legacy database gains protocol storage idempotently, keeps
+// historical rows free of protocol values, and round-trips both protocols of a
+// newly appended row unchanged. The fixture is derived from an existing record
+// through JSON so it compiles before the record type gains protocol fields.
+#[test]
+fn additive_request_protocol_columns_open_twice_and_roundtrip_protocols() {
+    let (dir, db_path) = temp_db("usage-request-protocol-additive");
+
+    {
+        let connection = rusqlite::Connection::open(&db_path).expect("open pre-change database");
+        connection
+            .execute_batch(
+                "CREATE TABLE usage_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp_ms INTEGER NOT NULL,
+                    local_model TEXT NOT NULL,
+                    upstream_model TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    provider_name TEXT NOT NULL,
+                    result TEXT NOT NULL,
+                    status INTEGER NOT NULL,
+                    input_tokens INTEGER NOT NULL,
+                    cache_read_tokens INTEGER NOT NULL,
+                    cache_write_tokens INTEGER NOT NULL,
+                    output_tokens INTEGER NOT NULL,
+                    total_tokens INTEGER NOT NULL,
+                    amount REAL,
+                    duration_ms INTEGER NOT NULL,
+                    error_message TEXT,
+                    terminal INTEGER NOT NULL DEFAULT 1,
+                    reasoning_effort TEXT,
+                    cost_breakdown TEXT,
+                    first_token_ms REAL,
+                    avg_tps REAL
+                );
+                INSERT INTO usage_logs (
+                    timestamp_ms, local_model, upstream_model, provider_id, provider_name,
+                    result, status, input_tokens, cache_read_tokens, cache_write_tokens,
+                    output_tokens, total_tokens, amount, duration_ms, error_message, terminal,
+                    reasoning_effort, cost_breakdown, first_token_ms, avg_tps
+                ) VALUES (1000, 'legacy-model', 'legacy-up', 'p-legacy', 'Legacy', 'success', 200,
+                    10, 2, 0, 5, 17, 0.25, 7, NULL, 1, 'high', NULL, NULL, NULL);",
+            )
+            .expect("seed the pre-change database");
+    }
+
+    let store = UsageLogStore::at(&db_path);
+    let first_open = store.all_records().expect("first open reads history");
+    let second_open = store.all_records().expect("second open reads history");
+    assert_eq!(first_open.len(), 1, "the legacy row must survive");
+    assert_eq!(second_open.len(), 1, "opening twice must not duplicate history");
+
+    let legacy = serde_json::to_value(&first_open[0]).expect("legacy row serializes");
+    assert_eq!(
+        legacy.get("ingress_protocol"),
+        Some(&serde_json::Value::Null),
+        "the legacy row must have no ingress protocol: {legacy}"
+    );
+    assert_eq!(
+        legacy.get("upstream_protocol"),
+        Some(&serde_json::Value::Null),
+        "the legacy row must have no upstream protocol: {legacy}"
+    );
+
+    let connection = rusqlite::Connection::open(&db_path).expect("open for schema check");
+    let mut statement = connection
+        .prepare("PRAGMA table_info(usage_logs)")
+        .expect("pragma table_info");
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .expect("query table_info")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("collect table_info");
+    for column in ["ingress_protocol", "upstream_protocol"] {
+        assert!(
+            columns.iter().any(|name| name == column),
+            "the additive protocol column {column} must exist: {columns:?}"
+        );
+    }
+    drop(statement);
+    drop(connection);
+
+    let mut payload = serde_json::to_value(record("protocol-roundtrip", 1, true))
+        .expect("existing fixture serializes");
+    payload["ingress_protocol"] = serde_json::json!("chat_completions");
+    payload["upstream_protocol"] = serde_json::json!("responses");
+    let appended: UsageLogRecord =
+        serde_json::from_value(payload).expect("unknown protocol keys are ignored before implementation");
+    store
+        .append_batch(&[appended], 365)
+        .expect("append the protocol row");
+
+    let rows = store.all_records().expect("read back appended protocols");
+    let roundtrip = rows
+        .iter()
+        .find(|row| row.local_model == "protocol-roundtrip")
+        .expect("the appended row is present");
+    let json = serde_json::to_value(roundtrip).expect("appended row serializes");
+    assert_eq!(
+        json.get("ingress_protocol").and_then(Value::as_str),
+        Some("chat_completions"),
+        "the appended ingress protocol must round-trip unchanged: {json}"
+    );
+    assert_eq!(
+        json.get("upstream_protocol").and_then(Value::as_str),
+        Some("responses"),
+        "the appended upstream protocol must round-trip unchanged: {json}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

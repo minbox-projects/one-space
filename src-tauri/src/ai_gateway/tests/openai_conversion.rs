@@ -500,6 +500,19 @@ async fn pool_chat_ingress_converts_to_responses_upstream_and_back() {
     assert_eq!(sent["parallel_tool_calls"], false, "the parallel control must survive: {sent}");
     assert!(sent.get("tool_choice").is_some(), "the tool choice must survive: {sent}");
 
+    let records = wait_for_usage_logs(1).await;
+    let row = serde_json::to_value(&records[0]).expect("usage row serializes");
+    assert_eq!(
+        row.get("ingress_protocol").and_then(Value::as_str),
+        Some("chat_completions"),
+        "the persisted row must record the client ingress protocol: {row}"
+    );
+    assert_eq!(
+        row.get("upstream_protocol").and_then(Value::as_str),
+        Some("responses"),
+        "the persisted row must record the actual upstream protocol: {row}"
+    );
+
     stop_server().await.expect("stop listener");
 }
 
