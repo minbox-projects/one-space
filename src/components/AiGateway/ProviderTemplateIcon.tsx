@@ -18,24 +18,8 @@ export interface ProviderTemplateIconOption {
   fallbackLabel: string;
 }
 
-export const PROVIDER_TEMPLATE_ICON_OPTIONS: readonly ProviderTemplateIconOption[] = [
-  {
-    id: "opencode",
-    labelKey: "aiGatewayTemplateIconOpenCode",
-    fallbackLabel: "OpenCode",
-  },
-  {
-    id: "commandcode",
-    labelKey: "aiGatewayTemplateIconCommandCode",
-    fallbackLabel: "CommandCode",
-  },
-  {
-    id: "openai",
-    labelKey: "aiGatewayTemplateIconOpenAI",
-    fallbackLabel: "OpenAI",
-  },
-] as const;
-
+// Provider and provider-template pickers share one built-in icon set, so an
+// icon chosen on a template is inherited by the providers bound to it.
 export const PROVIDER_CUSTOM_ICON_OPTIONS: readonly ProviderTemplateIconOption[] = [
   { id: "openai", labelKey: "providerIconChatgpt", fallbackLabel: "OpenAI / ChatGPT" },
   { id: "builtin:claude", labelKey: "providerIconClaude", fallbackLabel: "Claude" },
@@ -56,6 +40,9 @@ export const PROVIDER_CUSTOM_ICON_OPTIONS: readonly ProviderTemplateIconOption[]
   { id: "opencode", labelKey: "aiGatewayTemplateIconOpenCode", fallbackLabel: "OpenCode" },
   { id: "commandcode", labelKey: "aiGatewayTemplateIconCommandCode", fallbackLabel: "CommandCode" },
 ] as const;
+
+export const PROVIDER_TEMPLATE_ICON_OPTIONS: readonly ProviderTemplateIconOption[] =
+  PROVIDER_CUSTOM_ICON_OPTIONS;
 
 export function resolveProviderTemplateIcon(
   icon?: string | null,

@@ -136,6 +136,26 @@ describe("ProviderTemplateIconPicker component", () => {
     fireEvent.click(trigger);
     expect(screen.getByTestId("provider-icon-menu")).toBeInTheDocument();
   });
+
+  it("shows the full built-in provider icon set and selects a built-in icon", () => {
+    const onChange = vi.fn();
+    render(<ProviderTemplateIconPicker value="" onChange={onChange} />);
+
+    fireEvent.click(screen.getByTestId("template-edit-icon-trigger"));
+    expect(screen.getByTestId("template-edit-icon-menu")).toBeInTheDocument();
+
+    expect(
+      screen.getByTestId("template-icon-option-builtin:deepseek"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("template-icon-option-builtin:baidu"),
+    ).toBeInTheDocument();
+    expect(screen.getByAltText("DeepSeek")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("template-icon-option-builtin:deepseek"));
+    expect(onChange).toHaveBeenCalledWith("builtin:deepseek");
+    expect(screen.queryByTestId("template-edit-icon-menu")).not.toBeInTheDocument();
+  });
 });
 
 describe("resolveEffectiveProviderIcon", () => {
