@@ -4073,7 +4073,11 @@ fn commandcode_migration_failed_rewrite_preserves_bytes_and_retries() {
     let completed = read_config().expect("the retry read must succeed");
     assert_eq!(completed.schema_version, 11);
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(11), "the retry must persist the migration");
+    assert_eq!(
+        on_disk["schema_version"],
+        json!(11),
+        "the retry must persist the migration"
+    );
     let disk_provider = on_disk["providers"]
         .as_array()
         .expect("providers")
@@ -4098,7 +4102,10 @@ const QIANFAN_OPENAI_OLD_ALIASES: [(&str, &str); 11] = [
     ("glm-5.3", "qianfan-tp-glm-5-3"),
     ("glm-5.3-flash", "qianfan-tp-glm-5-3-flash"),
     ("deepseek-v4-pro", "qianfan-tp-deepseek-v4-pro"),
-    ("deepseek-v4-flash-0731", "qianfan-tp-deepseek-v4-flash-0731"),
+    (
+        "deepseek-v4-flash-0731",
+        "qianfan-tp-deepseek-v4-flash-0731",
+    ),
     ("deepseek-v4-pro-0813", "qianfan-tp-deepseek-v4-pro-0813"),
     ("deepseek-v4.1-flash", "qianfan-tp-deepseek-v4-1-flash"),
     (
@@ -4271,7 +4278,10 @@ fn schema10_qianfan_openai_default_aliases_migrate_to_shared_ids() {
         .find(|state| state.template_id == "qianfan-token-plan-anthropic")
         .expect("the Anthropic template state");
     let anthropic_template = anthropic.template.as_ref().expect("the Anthropic snapshot");
-    assert_eq!(anthropic_template.models.len(), QIANFAN_OPENAI_OLD_ALIASES.len());
+    assert_eq!(
+        anthropic_template.models.len(),
+        QIANFAN_OPENAI_OLD_ALIASES.len()
+    );
     for (model, (upstream, alias)) in anthropic_template
         .models
         .iter()
@@ -4376,7 +4386,10 @@ fn schema10_qianfan_openai_default_aliases_migrate_to_shared_ids() {
         .iter()
         .find(|provider| provider["id"] == "qf-openai")
         .expect("persisted provider");
-    assert_eq!(disk_provider["mappings"][0]["local_model"], json!("glm-5.3"));
+    assert_eq!(
+        disk_provider["mappings"][0]["local_model"],
+        json!("glm-5.3")
+    );
     assert_eq!(
         disk_provider["mappings"][0]["disabled_reason"],
         json!("upstream 429")
@@ -4392,7 +4405,10 @@ fn schema10_qianfan_openai_default_aliases_migrate_to_shared_ids() {
         .find(|pool| pool["id"] == "pool-qf")
         .expect("persisted pool");
     assert_eq!(disk_pool["candidates"][0]["local_model"], json!("glm-5.3"));
-    assert_eq!(disk_pool["candidates"][1]["local_model"], json!("unrelated-local"));
+    assert_eq!(
+        disk_pool["candidates"][1]["local_model"],
+        json!("unrelated-local")
+    );
     assert_eq!(disk_pool["fallback_models"], json!(["glm-5.3"]));
 
     let stable = raw_config_bytes();
@@ -4546,7 +4562,11 @@ fn schema10_qianfan_openai_custom_and_colliding_ids_are_preserved() {
     local_ids.sort_unstable();
     let before_dedup = local_ids.len();
     local_ids.dedup();
-    assert_eq!(local_ids.len(), before_dedup, "no duplicate local ids may exist");
+    assert_eq!(
+        local_ids.len(),
+        before_dedup,
+        "no duplicate local ids may exist"
+    );
 
     let state = loaded
         .provider_templates
@@ -4648,10 +4668,7 @@ fn schema10_qianfan_openai_skipped_mapping_keeps_pool_references() {
         disk_pool["candidates"][0]["upstream_model"],
         json!("glm-5.3")
     );
-    assert_eq!(
-        disk_pool["fallback_models"],
-        json!(["qianfan-tp-glm-5-3"])
-    );
+    assert_eq!(disk_pool["fallback_models"], json!(["qianfan-tp-glm-5-3"]));
 }
 
 /// REQ-002 / AC-002: the first read of a schema-10 configuration with no
@@ -4744,4 +4761,3 @@ fn schema10_config_read_creates_one_time_pre_schema11_backup() {
         "a second read must not rewrite the config bytes"
     );
 }
-

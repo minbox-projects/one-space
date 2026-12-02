@@ -6880,10 +6880,9 @@ fn qianfan_personal_templates_ship_the_seed_chat_models() {
 
     // The OpenAI template shares upstream ids as local ids; the Anthropic
     // template keeps the `qianfan-tp-` local aliases.
-    for (label, template, shared_local) in [
-        ("openai", openai, true),
-        ("anthropic", anthropic, false),
-    ] {
+    for (label, template, shared_local) in
+        [("openai", openai, true), ("anthropic", anthropic, false)]
+    {
         assert_eq!(
             template.models.len(),
             11,
