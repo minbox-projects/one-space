@@ -3,6 +3,7 @@ import {
   ArrowDownUp,
   ChevronDown,
   ChevronUp,
+  Info,
   Layers,
   Search,
   ShieldAlert,
@@ -41,6 +42,7 @@ type FallbackModelsSectionProps = {
   onMoveFallbackModel: (index: number, delta: number) => void;
   onRemoveFallbackModel: (fallbackModelId: string) => void;
   onClearFallbackModels: () => void;
+  defaultFallbackNotice: boolean;
   busy: boolean;
   saving: boolean;
 };
@@ -91,6 +93,7 @@ export function FallbackModelsSection({
   onMoveFallbackModel,
   onRemoveFallbackModel,
   onClearFallbackModels,
+  defaultFallbackNotice,
   busy,
   saving,
 }: FallbackModelsSectionProps) {
@@ -165,6 +168,23 @@ export function FallbackModelsSection({
           </select>
         </div>
       </div>
+
+      {/* 非阻塞提示：默认档位未被任何候选声明时，每个模型在请求时自行回退 */}
+      {defaultFallbackNotice ? (
+        <div
+          role="status"
+          data-testid="model-pool-reasoning-default-fallback-notice"
+          className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400"
+        >
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t(
+              "aiGatewayModelPoolReasoningDefaultFallbackNotice",
+              "No candidate declares this default reasoning effort. Each model falls back to its highest supported reasoning effort, or to its provider default when it binds none.",
+            )}
+          </span>
+        </div>
+      ) : null}
 
       {/* 策略 2：有序故障兜底降级链条卡片 */}
       <div className="rounded-xl border border-border/60 bg-card/40 p-3.5 sm:p-4 space-y-3.5">

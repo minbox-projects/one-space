@@ -422,6 +422,7 @@ const aiGateway = {
   "aiGatewayModelPoolReasoningCoverageLabel": "Static coverage",
   "aiGatewayModelPoolReasoningRuntimeReadinessLabel": "Runtime readiness",
   "aiGatewayModelPoolReasoningDefaultAuto": "Provider default (auto)",
+  "aiGatewayModelPoolReasoningDefaultFallbackNotice": "No candidate declares this default reasoning effort. Each model falls back to its highest supported reasoning effort, or to its provider default when it binds none.",
   "aiGatewayModelPoolReasoningCoverageValue": "{{mapped}}/{{total}} candidates mapped",
   "aiGatewayModelPoolReasoningRuntimeReadyCount": "{{ready}}/{{total}} candidates ready",
   "aiGatewayModelPoolReasoningActionBudget": "Budget",
