@@ -17,7 +17,7 @@ Status: implemented
 - 显式调用方 effort 保持完全严格路径，包括有序的 `400 unsupported_reasoning_effort`、`502 all_providers_unavailable` 与 `400 reasoning_output_limit_incompatible` 分类，因此显式请求绝不会被静默地以另一个 effort 应答。
 - 该回退覆盖常规候选、自动展开的有序后备来源与合格半开探测。每次尝试都通过 `resolved_reasoning_effort` 与原生快照记录它实际解析出的 effort，因此 `medium` 回退记 `medium`，服务商默认记 `auto` 且 mode 为 `provider_default`。
 - 保存校验在 `validate_default_reasoning` 中拆开两个边界：没有任何已配置引用声明的具体默认被接受，而声明了但没有一个当前有效映射的具体默认在新建或改动默认时仍被拒绝。未改动的保留声明可在来源不可用后继续保留，删除最后一个声明也被接受，因为提交本身已不声明任何东西；未知默认或档位、协议不匹配、预算范围、重复映射与映射动作规则照旧拒绝。
-- 编辑器镜像同一规则。`ModelPoolDialog` 从选中草稿加当前可展开的有序后备候选中派生 `defaultDeclared`，其中空或无法解析的后备列表不贡献任何声明，并把布尔值传给 `FallbackModelsSection`，由后者渲染带 `data-testid="model-pool-reasoning-default-fallback-notice"` 与双语键 `aiGatewayModelPoolReasoningDefaultFallbackNotice` 的非阻塞 `role="status"` 提示。声明但无效以及删除最后声明的路径仍以 `model-pool-error` 阻断。
+- 编辑器镜像同一规则。`ModelPoolDialog` 从选中草稿加当前可展开的有序后备候选中派生 `defaultDeclared`，其中空或无法解析的后备列表不贡献任何声明，并把布尔值传给 `FallbackModelsSection`，由后者渲染带 `data-testid="model-pool-reasoning-default-fallback-notice"` 与双语键 `aiGatewayModelPoolReasoningDefaultFallbackNotice` 的非阻塞 `role="status"` 提示。仅当提交仍声明该默认而其中没有一个声明当前可解析时，编辑器才以 `model-pool-error` 阻断；提交对该默认不声明任何内容（含移除最后一条映射）时接受保存并显示该提示。
 - 静态推理能力目录及其覆盖仍只统计直接映射。经回退服务的候选不计为映射了该默认，且存储配置 schema、池字段与普通服务商路由均不变。
 
 ## Alternatives considered

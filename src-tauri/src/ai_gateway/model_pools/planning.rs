@@ -89,7 +89,7 @@ pub(in crate::ai_gateway) fn plan_pool_request(
     // provider default instead of being excluded; an explicit client effort keeps
     // the strict exact-match classification.
     let preference = super::super::reasoning::resolve_pool_preference(pool, request.requested);
-    let fallback_default = request.requested.is_none().then_some(preference).flatten();
+    let default_chain_preference = request.requested.is_none().then_some(preference).flatten();
     let (fallback_groups, fallback_candidates) = expand_pool_fallback_groups(config, pool);
     let mut natives: Vec<Option<PoolNativeReasoning>> = Vec::with_capacity(pool.candidates.len());
     let mut fallback_natives: Vec<Option<PoolNativeReasoning>> =
@@ -101,7 +101,7 @@ pub(in crate::ai_gateway) fn plan_pool_request(
         let mut cap_budget: Option<u32> = None;
         let mut reasons: Vec<String> = Vec::new();
         let mut classify = |candidate: &ModelPoolCandidate| {
-            let outcome = match fallback_default {
+            let outcome = match default_chain_preference {
                 Some(default) => super::super::reasoning::classify_pool_default_reasoning(
                     config,
                     candidate,
@@ -146,7 +146,7 @@ pub(in crate::ai_gateway) fn plan_pool_request(
         }
         // An absent declaration is a supported fallback, so only an explicit
         // request can be answered with "nothing declares this effort".
-        if declarations == 0 && fallback_default.is_none() {
+        if declarations == 0 && default_chain_preference.is_none() {
             return Some(PoolPlan::Rejected {
                 status: 400,
                 code: "unsupported_reasoning_effort",

@@ -80,6 +80,7 @@ fn validate_default_reasoning(
     existing: Option<&ModelPool>,
     pool: &ModelPool,
 ) -> Result<(), String> {
+    // The pool editor's `blocksInvalidDefault` enforces this same boundary; mirror changes there.
     let Some(effort) = concrete_default(&pool.default_reasoning_effort) else {
         return Ok(());
     };
