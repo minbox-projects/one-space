@@ -422,6 +422,7 @@ const aiGateway = {
   "aiGatewayModelPoolReasoningCoverageLabel": "静态覆盖",
   "aiGatewayModelPoolReasoningRuntimeReadinessLabel": "运行时就绪",
   "aiGatewayModelPoolReasoningDefaultAuto": "服务商默认（auto）",
+  "aiGatewayModelPoolReasoningDefaultFallbackNotice": "当前没有候选声明该默认推理强度。每个模型将回退到其支持的最高推理强度，未绑定任何正向推理强度时则使用服务商默认值。",
   "aiGatewayModelPoolReasoningCoverageValue": "{{mapped}}/{{total}} 个候选已映射",
   "aiGatewayModelPoolReasoningRuntimeReadyCount": "{{ready}}/{{total}} 个候选就绪",
   "aiGatewayModelPoolReasoningActionBudget": "预算",

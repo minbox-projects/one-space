@@ -1166,7 +1166,7 @@ describe("ModelPoolDialog 模型池推理策略（Step 4）", () => {
     expect(medium?.action).toEqual(sharedAction);
   });
 
-  it("同一次保存删除默认档最后一条映射被原子拒绝并保留草稿", async () => {
+  it("同一次保存清空默认档最后一条映射时按未声明默认值保存并保留草稿", async () => {
     const user = userEvent.setup();
     mockState.config = buildConfig([
       {
@@ -1202,14 +1202,29 @@ describe("ModelPoolDialog 模型池推理策略（Step 4）", () => {
 
     expect(await screen.findByTestId("model-pool-dialog")).toBeInTheDocument();
     await user.selectOptions(mappingSelect("medium"), "");
-    fireEvent.click(screen.getByTestId("model-pool-save"));
 
-    expect(await screen.findByTestId("model-pool-error")).toBeInTheDocument();
-    expect(upsertCalls()).toHaveLength(0);
-    // The rejected draft is preserved: default stays medium and the mapping row
-    // keeps the operator's explicit unmapped selection.
+    // While the dialog is open, the selected default and the operator's
+    // explicit unmapped selection are both still visible in the draft.
     expect(reasoningDefaultSelect()).toHaveValue("medium");
     expect(mappingSelect("medium")).toHaveValue("");
+
+    fireEvent.click(screen.getByTestId("model-pool-save"));
+
+    await waitFor(() => expect(upsertCalls()).toHaveLength(1));
+    const saved = upsertCalls()[0];
+    expect(saved.default_reasoning_effort).toBe("medium");
+    const mappings = (reasoningOf(saved).mappings ?? []) as Array<
+      Record<string, unknown>
+    >;
+    expect(mappings.some((row) => row.effort === "medium")).toBe(false);
+
+    // Accepted save: no declaration-validation error before the dialog unmounts,
+    // and the draft stays visible for as long as the dialog is still mounted.
+    if (screen.queryByTestId("model-pool-dialog")) {
+      expect(screen.queryByTestId("model-pool-error")).not.toBeInTheDocument();
+      expect(reasoningDefaultSelect()).toHaveValue("medium");
+      expect(mappingSelect("medium")).toHaveValue("");
+    }
   });
 
   it("保存失败与运行时刷新都保留推理草稿", async () => {
@@ -1233,8 +1248,24 @@ describe("ModelPoolDialog 模型池推理策略（Step 4）", () => {
       },
     );
 
+    // A candidate that really declares `high` keeps this test on the backend
+    // rejection path; an undeclared default has its own notice coverage below.
+    mockState.config = buildConfig([], [
+      {
+        ...PROVIDERS[0],
+        mappings: [
+          {
+            local_model: "local-a1",
+            upstream_model: "remote-a1",
+            reasoning_efforts: ["high"],
+          },
+        ],
+      },
+      PROVIDERS[1],
+    ]);
     await openModelPoolDialog();
     await user.selectOptions(reasoningDefaultSelect(), "high");
+    fireEvent.click(screen.getByRole("checkbox", { name: /local-a1/i }));
 
     // A runtime config refresh must not overwrite the unsaved reasoning draft.
     mockState.config = buildConfig([]);
@@ -1243,14 +1274,108 @@ describe("ModelPoolDialog 模型池推理策略（Step 4）", () => {
     });
     expect(reasoningDefaultSelect()).toHaveValue("high");
 
-    // A rejected save keeps the same reasoning draft visible.
-    mockState.upsertError = "invalid model pool reasoning policy";
+    // A rejected upsert keeps the same reasoning draft visible.
+    mockState.upsertError = "upsert rejected this reasoning draft";
     fireEvent.click(screen.getByTestId("model-pool-save"));
     expect(await screen.findByTestId("model-pool-error")).toHaveTextContent(
-      /invalid model pool reasoning policy/i,
+      /upsert rejected this reasoning draft/i,
     );
     expect(reasoningDefaultSelect()).toHaveValue("high");
-    expect(upsertCalls()).toHaveLength(0);
+    expect(upsertCalls()).toHaveLength(1);
+  });
+
+  it("当 concrete 默认值未被任何候选声明时显示回退提示并仍然保存", async () => {
+    const user = userEvent.setup();
+    await openModelPoolDialog();
+
+    // local-a1/local-a2/local-b1 均未声明推理映射；先选中一个真实候选以满足
+    // empty-selection 守卫，再选 high，保存不应被默认值声明守卫阻塞。
+    fireEvent.click(screen.getByRole("checkbox", { name: /local-a1/i }));
+    await user.selectOptions(reasoningDefaultSelect(), "high");
+    expect(
+      await screen.findByTestId("model-pool-reasoning-default-fallback-notice"),
+    ).toHaveTextContent(
+      i18n.t("aiGatewayModelPoolReasoningDefaultFallbackNotice"),
+    );
+    fireEvent.click(screen.getByTestId("model-pool-save"));
+
+    await waitFor(() => expect(upsertCalls()).toHaveLength(1));
+    expect(upsertCalls()[0].default_reasoning_effort).toBe("high");
+    // 保存成功后对话框会卸载；仅在仍挂载时断言没有错误提示。
+    if (screen.queryByTestId("model-pool-dialog")) {
+      expect(screen.queryByTestId("model-pool-error")).not.toBeInTheDocument();
+    } else {
+      expect(upsertCalls()).toHaveLength(1);
+    }
+  });
+
+  it("空或无法解析的回退列表不构成默认值声明，仍显示回退提示并保存", async () => {
+    const user = userEvent.setup();
+    mockState.config = buildConfig([
+      {
+        id: "pool-fallback-unresolved",
+        name: "Fallback Missing Pool",
+        model: "fallback-missing-model",
+        enabled: true,
+        default_reasoning_effort: "auto",
+        candidates: [
+          {
+            provider_id: "p-a",
+            local_model: "local-a1",
+            upstream_model: "remote-a1",
+            protocol: "chat_completions",
+            weight: 1,
+          },
+        ],
+        fallback_models: ["missing-model-id"],
+      },
+    ]);
+
+    renderWithProviders(<AiGateway />);
+    await screen.findByText("Provider A");
+    openModelPoolsTab();
+    fireEvent.click(
+      screen.getByTestId("ai-gateway-model-pool-name-pool-fallback-unresolved"),
+    );
+    await screen.findByTestId("model-pool-dialog");
+
+    await user.selectOptions(reasoningDefaultSelect(), "high");
+    expect(
+      await screen.findByTestId("model-pool-reasoning-default-fallback-notice"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("model-pool-error")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("model-pool-save"));
+
+    await waitFor(() => expect(upsertCalls()).toHaveLength(1));
+    expect(upsertCalls()[0].default_reasoning_effort).toBe("high");
+  });
+
+  it("默认值已有声明时不显示回退提示", async () => {
+    const user = userEvent.setup();
+    mockState.config = buildConfig([], [
+      {
+        ...PROVIDERS[0],
+        mappings: [
+          {
+            local_model: "local-a1",
+            upstream_model: "remote-a1",
+            reasoning_efforts: ["high"],
+          },
+        ],
+      },
+      PROVIDERS[1],
+    ]);
+    await openModelPoolDialog();
+
+    await user.selectOptions(reasoningDefaultSelect(), "high");
+    fireEvent.click(screen.getByRole("checkbox", { name: /local-a1/i }));
+    expect(
+      screen.queryByTestId("model-pool-reasoning-default-fallback-notice"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("model-pool-save"));
+
+    await waitFor(() => expect(upsertCalls()).toHaveLength(1));
+    expect(screen.queryByTestId("model-pool-error")).not.toBeInTheDocument();
   });
 });
 

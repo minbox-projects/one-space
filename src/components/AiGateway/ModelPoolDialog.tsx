@@ -425,6 +425,29 @@ export function ModelPoolDialog({
     defaultEffort,
     draftReasoningCatalog.supported,
   );
+
+  // Whether any selected draft declares the pool default. The ordered fallback
+  // sources contribute their stored bindings; an empty or unresolvable fallback
+  // list adds nothing.
+  const defaultDeclared = useMemo(() => {
+    const declaredBySelected = selected.some((candidate) => {
+      const draft =
+        reasoningDrafts[candidate.key] ??
+        reasoningDraftFrom(candidate.reasoning);
+      return Boolean(draft.mappings[defaultEffort]);
+    });
+    if (declaredBySelected) return true;
+    return expandedFallbackCandidates.some((candidate) =>
+      (candidate.reasoning?.mappings ?? []).some(
+        (mapping) => mapping.effort === defaultEffort,
+      ),
+    );
+  }, [defaultEffort, expandedFallbackCandidates, reasoningDrafts, selected]);
+
+  // A concrete pool default stays saveable when no candidate declares it: each
+  // model then falls back per request.
+  const defaultDeclarationMissing = defaultEffort !== "auto" && !defaultDeclared;
+
   const readyCount = selected.filter(
     (candidate) =>
       resolveModelPoolCandidateState(
@@ -690,19 +713,6 @@ export function ModelPoolDialog({
           "aiGatewayModelPoolErrorReasoningDefaultUnmapped",
           "Invalid model pool reasoning policy: the default preference needs at least one valid candidate mapping.",
         );
-      const declaresDefault =
-        selectedDrafts.some(({ draft }) =>
-          Boolean(draft.mappings[defaultEffort]),
-        ) ||
-        expandedFallbackCandidates.some((candidate) =>
-          (candidate.reasoning?.mappings ?? []).some(
-            (mapping) => mapping.effort === defaultEffort,
-          ),
-        );
-      if (!declaresDefault) {
-        setError(defaultUnmapped());
-        return;
-      }
       const unionCandidates: GatewayModelPoolCandidate[] = [
         ...selectedDrafts.map(({ candidate, reasoning }) => ({
           provider_id: candidate.provider_id,
@@ -758,7 +768,15 @@ export function ModelPoolDialog({
               };
             }),
           );
-      if (!currentlyValid && (!retained || !declarationUnchanged)) {
+      // An unchanged retained declaration keeps its prior acceptance. Every
+      // other case blocks only while the submission still declares the default
+      // and nothing currently resolves it; a submission that declares nothing
+      // is accepted and each model falls back per request.
+      const blocksInvalidDefault =
+        !currentlyValid &&
+        defaultDeclared &&
+        (retained ? !declarationUnchanged : true);
+      if (blocksInvalidDefault) {
         setError(defaultUnmapped());
         return;
       }
@@ -1094,6 +1112,7 @@ export function ModelPoolDialog({
             onMoveFallbackModel={moveFallbackModel}
             onRemoveFallbackModel={removeFallbackModel}
             onClearFallbackModels={clearFallbackModels}
+            defaultFallbackNotice={defaultDeclarationMissing}
             busy={busy}
             saving={saving}
           />
