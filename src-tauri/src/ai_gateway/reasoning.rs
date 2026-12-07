@@ -39,13 +39,15 @@ pub(in crate::ai_gateway) const MIN_MANUAL_REASONING_BUDGET_TOKENS: u32 = 1024;
 /// range, an inconsistent or too-small budget range and a budget mapping outside
 /// its declared range.
 ///
-/// A concrete (non-auto) default keeps the last-declaration guard: the same save
-/// may not delete the default's last mapping. A *new or changed* concrete default
-/// additionally requires at least one currently valid mapping, resolved against
-/// the exact provider, full source pair and effective protocol, so a declaration
-/// may not be blessed merely because its same-id candidate is retained. An
-/// unchanged default whose declaration is left untouched may stay retained even
-/// when its source later becomes unavailable.
+/// A concrete (non-auto) default no longer requires a candidate declaration: an
+/// undeclared default is accepted and served at request time from each
+/// candidate's highest bound positive effort, or from its provider default when
+/// it binds none. A default that *is* declared but has no currently valid
+/// mapping is still rejected on a new or changed default, resolved against the
+/// exact provider, full source pair and effective protocol, so a declaration may
+/// not be blessed merely because its same-id candidate is retained. An unchanged
+/// default whose declaration is left untouched may stay retained even when its
+/// source later becomes unavailable.
 pub(in crate::ai_gateway) fn validate_pool_reasoning(
     config: &GatewayConfig,
     existing: Option<&ModelPool>,
@@ -69,7 +71,10 @@ pub(in crate::ai_gateway) fn validate_pool_reasoning(
     validate_default_reasoning(config, existing, pool)
 }
 
-/// Guard the pool-owned concrete default (REQ-001 / AC-002).
+/// Guard the pool-owned concrete default: a default that no configured
+/// candidate declares is accepted and served by the request-time fallback, while
+/// a declared default whose declarations cannot currently resolve stays
+/// rejected so a broken declaration is never hidden.
 fn validate_default_reasoning(
     config: &GatewayConfig,
     existing: Option<&ModelPool>,
@@ -79,22 +84,19 @@ fn validate_default_reasoning(
         return Ok(());
     };
     let candidates = union_candidates(config, pool);
-    // A save may not delete the retained concrete default's last declaration,
-    // even when the default field itself is unchanged.
-    if !declares_effort(&candidates, effort) {
-        return Err(format!(
-            "the concrete default reasoning effort '{}' requires at least one candidate mapping for it",
-            effort.as_str()
-        ));
-    }
     let currently_valid = union_has_valid_effort_mapping(config, &candidates, effort);
+
     if existing.and_then(|stored| concrete_default(&stored.default_reasoning_effort))
         == Some(effort)
     {
-        // The default is retained. Its untouched declaration may survive an
-        // unavailable source, but a declaration changed by this save still needs
-        // a currently valid mapping.
-        if !currently_valid && !declaration_unchanged(config, existing, pool, effort) {
+        // The default is retained. A save that leaves no declaration at all for
+        // it relies on the request-time fallback. An untouched declaration may
+        // also survive an unavailable source, but a declaration changed by this
+        // save still needs a currently valid mapping.
+        if !currently_valid
+            && declares_effort(&candidates, effort)
+            && !declaration_unchanged(config, existing, pool, effort)
+        {
             return Err(format!(
                 "the changed '{}' declaration of the retained concrete default requires a currently valid candidate mapping",
                 effort.as_str()
@@ -102,8 +104,10 @@ fn validate_default_reasoning(
         }
         return Ok(());
     }
-    // A new or changed concrete default requires a currently valid mapping.
-    if !currently_valid {
+    // A new or changed concrete default needs no declaration at all: candidates
+    // that declare nothing serve it through the request-time fallback. Existing
+    // declarations, however, must include one that currently resolves.
+    if !currently_valid && declares_effort(&candidates, effort) {
         return Err(format!(
             "the concrete default reasoning effort '{}' requires at least one currently valid candidate mapping",
             effort.as_str()
@@ -808,6 +812,77 @@ pub(in crate::ai_gateway) fn classify_candidate_reasoning(
                     profile: profile.clone(),
                 },
             })
+        }
+    }
+}
+
+/// The canonical positive preferences in descending order, used when a
+/// candidate must serve its highest bound effort instead of an absent default.
+const POSITIVE_EFFORTS_DESCENDING: [PoolReasoningEffort; 5] = [
+    PoolReasoningEffort::Max,
+    PoolReasoningEffort::Xhigh,
+    PoolReasoningEffort::High,
+    PoolReasoningEffort::Medium,
+    PoolReasoningEffort::Low,
+];
+
+/// The highest canonical positive preference for which `candidate` stores a
+/// mapping. `none` is a disable preference and is never a positive fallback, so a
+/// candidate that binds only `none` has no positive bound.
+pub(in crate::ai_gateway) fn highest_bound_positive_effort(
+    candidate: &ModelPoolCandidate,
+) -> Option<PoolReasoningEffort> {
+    let declared = candidate.reasoning.as_ref()?;
+    POSITIVE_EFFORTS_DESCENDING
+        .iter()
+        .copied()
+        .find(|effort| declared.mappings.iter().any(|mapping| mapping.effort == *effort))
+}
+
+/// Classify one candidate under the pool's concrete default when the client
+/// omitted an explicit effort and the candidate declares no mapping for that
+/// default.
+///
+/// An absent declaration serves the candidate's highest bound positive effort,
+/// falling back to its provider default when it binds no positive effort or when
+/// that bound cannot serve this request. A `none` default always resolves to the
+/// provider default, because a disable preference never becomes a positive
+/// effort. A candidate that *does* declare the default keeps the strict
+/// [`classify_candidate_reasoning`] result, so a declared-but-invalid or
+/// cap-incompatible mapping stays visible instead of being replaced.
+pub(in crate::ai_gateway) fn classify_pool_default_reasoning(
+    config: &GatewayConfig,
+    candidate: &ModelPoolCandidate,
+    default: PoolReasoningEffort,
+    cap: &PoolOutputCap,
+) -> CandidateReasoning {
+    let declares_default = candidate.reasoning.as_ref().is_some_and(|reasoning| {
+        reasoning
+            .mappings
+            .iter()
+            .any(|mapping| mapping.effort == default)
+    });
+    if declares_default {
+        return classify_candidate_reasoning(config, candidate, default, cap);
+    }
+    if default == PoolReasoningEffort::None {
+        return CandidateReasoning::Control(PoolNativeReasoning::provider_default(
+            candidate.protocol,
+        ));
+    }
+    let Some(bound) = highest_bound_positive_effort(candidate) else {
+        return CandidateReasoning::Control(PoolNativeReasoning::provider_default(
+            candidate.protocol,
+        ));
+    };
+    match classify_candidate_reasoning(config, candidate, bound, cap) {
+        CandidateReasoning::Control(control) => CandidateReasoning::Control(control),
+        // A bound that cannot serve this request never degrades to a lower
+        // effort: the candidate runs at its provider default instead.
+        CandidateReasoning::Unmapped
+        | CandidateReasoning::Invalid(_)
+        | CandidateReasoning::CapIncompatible { .. } => {
+            CandidateReasoning::Control(PoolNativeReasoning::provider_default(candidate.protocol))
         }
     }
 }

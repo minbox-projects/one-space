@@ -563,22 +563,8 @@ fn pool_reasoning_rejects_invalid_policy_without_changing_encrypted_bytes() {
 
         // An out-of-set default is not a canonical preference.
         assert_rejected(
-            seed("max", vec![chat(valid_chat_reasoning())]),
+            seed("turbo", vec![chat(valid_chat_reasoning())]),
             "unknown default",
-        );
-        // A changed concrete default with no valid mapping.
-        assert_rejected(
-            seed(
-                "medium",
-                vec![chat(reasoning(
-                    "openai_effort",
-                    Some(vec!["low", "medium", "high"]),
-                    None,
-                    true,
-                    vec![enum_mapping("high", "high"), disable_mapping("none")],
-                ))],
-            ),
-            "default without a mapping",
         );
         // An unknown profile is never inferred.
         assert_rejected(
@@ -717,18 +703,41 @@ fn pool_reasoning_rejects_invalid_policy_without_changing_encrypted_bytes() {
             "budget token outside declared range",
         );
         // A source `reasoning_efforts` label never becomes a pool mapping.
-        assert_rejected(
-            seed(
-                "high",
-                vec![candidate(
-                    "p-shared",
-                    "local-chat",
-                    "remote-chat",
-                    "chat_completions",
-                    None,
-                )],
-            ),
-            "unknown capabilities are not inferred from source effort labels",
+        let label = "unknown capabilities are not inferred from source effort labels";
+        let accepted = upsert(seed(
+            "high",
+            vec![candidate(
+                "p-shared",
+                "local-chat",
+                "remote-chat",
+                "chat_completions",
+                None,
+            )],
+        ));
+        assert!(
+            accepted.is_ok(),
+            "{label}: a concrete default with no declaration must be accepted: {accepted:?}"
+        );
+        let stored_raw = read_raw_gateway_config();
+        let stored = pool_of(&stored_raw, "pool-seed");
+        assert_eq!(
+            stored["default_reasoning_effort"], "high",
+            "{label}: the stored default must be preserved: {stored}"
+        );
+        assert!(
+            stored["candidates"][0].get("reasoning").is_none(),
+            "{label}: no capability may be inferred from source effort labels: {stored}"
+        );
+        let provider_row = stored_raw["providers"]
+            .as_array()
+            .expect("provider array")
+            .iter()
+            .find(|provider| provider["id"] == "p-shared")
+            .expect("shared provider");
+        assert_eq!(
+            provider_row["mappings"][0].get("reasoning_efforts"),
+            Some(&json!(["low", "high"])),
+            "{label}: the provider source row must remain unchanged: {provider_row}"
         );
 
         // The sibling pool and the seeded pool are still present and untouched.
@@ -753,11 +762,12 @@ fn pool_reasoning_rejects_invalid_policy_without_changing_encrypted_bytes() {
 }
 
 // ---------------------------------------------------------------------------
-// AC-002: last concrete default mapping needs a same-save repair
+// Absent declaration vs declared-but-invalid default (save guard boundary)
 // ---------------------------------------------------------------------------
 
-/// AC-002: deleting the retained concrete default's last mapping is rejected
-/// unless the same save selects `auto` or another default with a valid mapping.
+/// A concrete default with no declaration for it can be saved, while a declared
+/// but currently invalid declaration stays rejected. A same-save repair to
+/// `auto` or to another default remains accepted.
 #[test]
 fn pool_reasoning_last_concrete_default_mapping_requires_same_save_repair() {
     super::with_temp_home("pool-reasoning-last-mapping", |_home| {
@@ -792,14 +802,15 @@ fn pool_reasoning_last_concrete_default_mapping_requires_same_save_repair() {
             )],
         );
         write_raw_gateway_config(&config_with(vec![provider], vec![], vec![seeded]));
-        let baseline_bytes = encrypted_config_bytes();
 
-        // `medium` removed while the retained default stays `medium`: reject.
+        // `medium` removed while the retained default stays `medium`: the
+        // declaration is now absent, so the save is accepted and the default is
+        // preserved for runtime fallback.
         let removed = vec![
             enum_mapping("high", "high"),
             disable_mapping("none"),
         ];
-        let rejected = upsert(pool(
+        upsert(pool(
             "pool-seed",
             "Seeded",
             "free-seed",
@@ -817,18 +828,117 @@ fn pool_reasoning_last_concrete_default_mapping_requires_same_save_repair() {
                     removed.clone(),
                 )),
             )],
+        ))
+        .expect("an absent declaration for the concrete default must be accepted");
+        let raw = read_raw_gateway_config();
+        assert_eq!(
+            pool_of(&raw, "pool-seed")["default_reasoning_effort"], "medium",
+            "the retained default must persist when its declaration is absent: {raw}"
+        );
+
+        // A declaration that exists but is not currently valid stays rejected.
+        let missing_source = pool_provider(
+            "p-shared",
+            "Shared",
+            "https://shared.example.invalid/v1",
+            vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+            vec![],
+        );
+        write_raw_gateway_config(&config_with(
+            vec![missing_source],
+            vec![],
+            vec![pool(
+                "pool-seed",
+                "Seeded",
+                "free-seed",
+                Some("auto"),
+                vec![candidate(
+                    "p-shared",
+                    "local-chat",
+                    "remote-chat",
+                    "chat_completions",
+                    Some(reasoning(
+                        "openai_effort",
+                        Some(vec!["low", "medium", "high"]),
+                        None,
+                        true,
+                        vec![
+                            enum_mapping("medium", "medium"),
+                            enum_mapping("high", "high"),
+                            disable_mapping("none"),
+                        ],
+                    )),
+                )],
+            )],
+        ));
+        let baseline_bytes = encrypted_config_bytes();
+        let declared_but_invalid = upsert(pool(
+            "pool-seed",
+            "Seeded",
+            "free-seed",
+            Some("medium"),
+            vec![candidate(
+                "p-shared",
+                "local-chat",
+                "remote-chat",
+                "chat_completions",
+                Some(reasoning(
+                    "openai_effort",
+                    Some(vec!["low", "medium", "high"]),
+                    None,
+                    true,
+                    vec![
+                        enum_mapping("medium", "medium"),
+                        enum_mapping("high", "high"),
+                        disable_mapping("none"),
+                    ],
+                )),
+            )],
         ));
         assert!(
-            rejected.is_err(),
-            "removing the last mapping for the retained concrete default must be rejected"
+            declared_but_invalid.is_err(),
+            "a declared-but-invalid concrete default must be rejected"
         );
         assert_eq!(
             encrypted_config_bytes(),
             baseline_bytes,
-            "a rejected last-mapping save must preserve the encrypted bytes"
+            "a rejected declared-but-invalid save must preserve the encrypted bytes"
         );
 
         // The same save selecting `auto` is allowed.
+        write_raw_gateway_config(&config_with(
+            vec![pool_provider(
+                "p-shared",
+                "Shared",
+                "https://shared.example.invalid/v1",
+                vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+                vec![mapping("local-chat", "remote-chat", "chat_completions")],
+            )],
+            vec![],
+            vec![pool(
+                "pool-seed",
+                "Seeded",
+                "free-seed",
+                Some("medium"),
+                vec![candidate(
+                    "p-shared",
+                    "local-chat",
+                    "remote-chat",
+                    "chat_completions",
+                    Some(reasoning(
+                        "openai_effort",
+                        Some(vec!["low", "medium", "high"]),
+                        None,
+                        true,
+                        vec![
+                            enum_mapping("medium", "medium"),
+                            enum_mapping("high", "high"),
+                            disable_mapping("none"),
+                        ],
+                    )),
+                )],
+            )],
+        ));
         upsert(pool(
             "pool-seed",
             "Seeded",
@@ -999,16 +1109,13 @@ fn pool_reasoning_retains_unavailable_declaration_and_legacy_default() {
 // switch value and adaptive/manual budget exclusivity
 // ---------------------------------------------------------------------------
 
-/// REQ-001 / AC-002: a *new or changed* concrete default requires at least one
-/// currently valid mapping. A retained declaration whose source later disappears
-/// or changes protocol keeps its own stored default, but the same retained
-/// declaration may not back a different concrete default introduced by this save.
+/// A changed concrete default is accepted when no source declares it, but a
+/// source that still declares it with an invalid or unavailable reference keeps
+/// the existing rejection.
 #[test]
-fn pool_reasoning_rejects_changed_default_without_a_currently_valid_mapping() {
+fn pool_reasoning_changed_default_rejects_a_declared_but_unresolved_mapping() {
     super::with_temp_home("pool-reasoning-changed-default", |_home| {
-        // The stored pool keeps `auto`; its `high` declaration is retained even
-        // though the referenced source is about to become unavailable.
-        let retained_reasoning = reasoning(
+        let declared_reasoning = reasoning(
             "openai_effort",
             Some(vec!["low", "medium", "high"]),
             None,
@@ -1020,7 +1127,18 @@ fn pool_reasoning_rejects_changed_default_without_a_currently_valid_mapping() {
                 disable_mapping("none"),
             ],
         );
-        let stored = pool(
+        let undeclared_reasoning = reasoning(
+            "openai_effort",
+            Some(vec!["low", "medium"]),
+            None,
+            true,
+            vec![
+                enum_mapping("low", "low"),
+                enum_mapping("medium", "medium"),
+                disable_mapping("none"),
+            ],
+        );
+        let stored_auto = pool(
             "pool-ret",
             "Retained",
             "free-ret",
@@ -1030,22 +1148,7 @@ fn pool_reasoning_rejects_changed_default_without_a_currently_valid_mapping() {
                 "local-a",
                 "remote-a",
                 "chat_completions",
-                Some(retained_reasoning.clone()),
-            )],
-        );
-        // The same save changes the pool default from `auto` to a concrete `high`
-        // while reusing the retained (unavailable) declaration.
-        let changed_default = pool(
-            "pool-ret",
-            "Retained",
-            "free-ret",
-            Some("high"),
-            vec![candidate(
-                "p-shared",
-                "local-a",
-                "remote-a",
-                "chat_completions",
-                Some(retained_reasoning.clone()),
+                Some(declared_reasoning.clone()),
             )],
         );
 
@@ -1064,26 +1167,93 @@ fn pool_reasoning_rejects_changed_default_without_a_currently_valid_mapping() {
                 }
             };
 
-        // The referenced mapping disappeared entirely, so no currently valid
-        // mapping can back the newly introduced concrete default.
-        let missing = pool_provider(
+        // (a) No declaration at all for the changed concrete default: the
+        // candidate only declares low/medium/none, so `high` is undeclared.
+        // The save is accepted and persists the new default.
+        let provider = pool_provider(
+            "p-shared",
+            "Shared",
+            "https://shared.example.invalid/v1",
+            vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+            vec![mapping("local-a", "remote-a", "chat_completions")],
+        );
+        write_raw_gateway_config(&config_with(
+            vec![provider.clone()],
+            vec![],
+            vec![pool(
+                "pool-ret",
+                "Retained",
+                "free-ret",
+                Some("auto"),
+                vec![candidate(
+                    "p-shared",
+                    "local-a",
+                    "remote-a",
+                    "chat_completions",
+                    Some(undeclared_reasoning.clone()),
+                )],
+            )],
+        ));
+        match upsert(pool(
+            "pool-ret",
+            "Retained",
+            "free-ret",
+            Some("high"),
+            vec![candidate(
+                "p-shared",
+                "local-a",
+                "remote-a",
+                "chat_completions",
+                Some(undeclared_reasoning),
+            )],
+        )) {
+            Ok(_) => {
+                let raw = read_raw_gateway_config();
+                if pool_of(&raw, "pool-ret")["default_reasoning_effort"] != "high" {
+                    failures.push(format!(
+                        "an undeclared changed default must persist as 'high': {raw}"
+                    ));
+                }
+            }
+            Err(error) => failures.push(format!(
+                "an undeclared changed default must be accepted: {error}"
+            )),
+        }
+
+        // (b) A changed concrete default that IS declared but whose source
+        // identity no longer resolves is rejected and preserves the bytes.
+        let missing_source = pool_provider(
             "p-shared",
             "Shared",
             "https://shared.example.invalid/v1",
             vec![pool_key("key-shared", "Shared", "sk-shared", true)],
             vec![],
         );
-        write_raw_gateway_config(&config_with(vec![missing], vec![], vec![stored.clone()]));
+        write_raw_gateway_config(&config_with(
+            vec![missing_source],
+            vec![],
+            vec![stored_auto.clone()],
+        ));
         let baseline_bytes = encrypted_config_bytes();
         check_rejected(
-            changed_default.clone(),
-            "changed default backed by a missing retained source",
+            pool(
+                "pool-ret",
+                "Retained",
+                "free-ret",
+                Some("high"),
+                vec![candidate(
+                    "p-shared",
+                    "local-a",
+                    "remote-a",
+                    "chat_completions",
+                    Some(declared_reasoning.clone()),
+                )],
+            ),
+            "changed default declared by a missing source",
             &baseline_bytes,
             &mut failures,
         );
 
-        // The source row changed protocol, so the stored reference no longer
-        // resolves; a changed concrete default still cannot rely on it.
         let reprotocolled = pool_provider(
             "p-shared",
             "Shared",
@@ -1091,14 +1261,22 @@ fn pool_reasoning_rejects_changed_default_without_a_currently_valid_mapping() {
             vec![pool_key("key-shared", "Shared", "sk-shared", true)],
             vec![mapping("local-a", "remote-a", "responses")],
         );
-        write_raw_gateway_config(&config_with(
-            vec![reprotocolled],
-            vec![],
-            vec![stored.clone()],
-        ));
+        write_raw_gateway_config(&config_with(vec![reprotocolled], vec![], vec![stored_auto]));
         let baseline_bytes = encrypted_config_bytes();
         check_rejected(
-            changed_default,
+            pool(
+                "pool-ret",
+                "Retained",
+                "free-ret",
+                Some("high"),
+                vec![candidate(
+                    "p-shared",
+                    "local-a",
+                    "remote-a",
+                    "chat_completions",
+                    Some(declared_reasoning),
+                )],
+            ),
             "changed default backed by a protocol-changed retained source",
             &baseline_bytes,
             &mut failures,
@@ -1106,7 +1284,7 @@ fn pool_reasoning_rejects_changed_default_without_a_currently_valid_mapping() {
 
         assert!(
             failures.is_empty(),
-            "a new or changed concrete default requires a currently valid mapping: {failures:?}"
+            "changed-default save acceptance mismatches: {failures:?}"
         );
     });
 }
@@ -4234,5 +4412,795 @@ fn pool_reasoning_union_includes_auto_expanded_fallback_models() {
             .expect("fallback_models status array must exist");
         assert_eq!(fallback_models.len(), 1, "{entry}");
         assert_eq!(fallback_models[0]["model"], "local-resp", "{entry}");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// A concrete default serves candidates that declare no mapping for it
+// ---------------------------------------------------------------------------
+
+/// Serves two candidates with different declared sets from one request that
+/// omits an effort, and records the effort each candidate actually resolved.
+#[tokio::test]
+async fn pool_reasoning_ac001_partial_mismatch_uses_highest_bound_effort() {
+    let _home = temp_home("pool-reasoning-ac001-fallback");
+    let port = free_port().await;
+    let tag = new_tag();
+    let alias = format!("free-ac001-{tag}");
+    let (url, log) = spawn_mock_upstream(|captured| {
+        let model = serde_json::from_slice::<Value>(&captured.body)
+            .ok()
+            .and_then(|value| value.get("model").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        if model == "remote-a" {
+            MockReply::Json(
+                429,
+                json!({"error": {"type": "FreeUsageLimitError", "message": "free usage limit reached"}}),
+            )
+        } else {
+            MockReply::Json(
+                200,
+                json!({
+                    "id": "chatcmpl-1", "object": "chat.completion", "model": "remote-b",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }),
+            )
+        }
+    })
+    .await;
+
+    let provider = pool_provider(
+        "p-shared",
+        "Shared",
+        &url,
+        vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+        vec![
+            mapping("local-a", "remote-a", "chat_completions"),
+            mapping("local-b", "remote-b", "chat_completions"),
+        ],
+    );
+    let candidate_a = candidate(
+        "p-shared",
+        "local-a",
+        "remote-a",
+        "chat_completions",
+        Some(reasoning(
+            "openai_effort",
+            Some(vec!["low", "medium"]),
+            None,
+            false,
+            vec![
+                enum_mapping("low", "low-native"),
+                enum_mapping("medium", "med-native"),
+            ],
+        )),
+    );
+    let candidate_b = candidate(
+        "p-shared",
+        "local-b",
+        "remote-b",
+        "chat_completions",
+        Some(reasoning(
+            "openai_effort",
+            Some(vec!["high"]),
+            None,
+            false,
+            vec![enum_mapping("high", "high-native")],
+        )),
+    );
+    let pool = pool(
+        &format!("pool-ac001-{tag}"),
+        "Partial Mismatch",
+        &alias,
+        Some("high"),
+        vec![candidate_a, candidate_b],
+    );
+    write_raw_gateway_config(&http_config(port, vec![provider], vec![pool]));
+    start_server(None).await.expect("start the listener");
+
+    let (status, text) = post_json(port, CHAT, chat_body(&alias, json!({}))).await;
+    let bodies = captured_bodies(&log);
+    stop_server().await.expect("stop the listener");
+    let mut failures: Vec<String> = Vec::new();
+    if status != 200 {
+        failures.push(format!("AC-001: omitted effort must serve both candidates: {status}: {text}"));
+    }
+    if bodies.len() != 2 {
+        failures.push(format!("AC-001: both candidates must be attempted: {bodies:?}"));
+    } else {
+        if bodies[0].get("reasoning_effort").and_then(Value::as_str) != Some("med-native") {
+            failures.push(format!("AC-001: A must send its highest bound effort: {}", bodies[0]));
+        }
+        if bodies[1].get("reasoning_effort").and_then(Value::as_str) != Some("high-native") {
+            failures.push(format!("AC-001: B must send its own high mapping: {}", bodies[1]));
+        }
+    }
+
+    let records = wait_for_usage_logs(2).await;
+    let row = |upstream: &str| {
+        records
+            .iter()
+            .find(|record| record.upstream_model == upstream)
+            .unwrap_or_else(|| panic!("AC-001: missing row for '{upstream}': {records:?}"))
+    };
+    for (local, upstream, effort, native) in [
+        ("local-a", "remote-a", "medium", "med-native"),
+        ("local-b", "remote-b", "high", "high-native"),
+    ] {
+        let json = record_json(row(upstream));
+        if json.get("resolved_reasoning_effort").and_then(Value::as_str) != Some(effort) {
+            failures.push(format!("AC-001: {local} resolved effort must be '{effort}': {json}"));
+        }
+        if json.pointer("/native_reasoning/parameters/reasoning_effort").and_then(Value::as_str)
+            != Some(native)
+        {
+            failures.push(format!("AC-001: {local} native control must be '{native}': {json}"));
+        }
+    }
+    assert!(failures.is_empty(), "AC-001 mismatches: {failures:#?}");
+}
+
+/// A candidate with no reasoning declaration serves at provider default and
+/// records an attempted auto control.
+#[tokio::test]
+async fn pool_reasoning_ac002_no_positive_binding_uses_provider_default() {
+    let _home = temp_home("pool-reasoning-ac002-provider-default");
+    let port = free_port().await;
+    let tag = new_tag();
+    let alias = format!("free-ac002-{tag}");
+    let (url, log) = spawn_reasoning_upstream().await;
+    let provider = pool_provider(
+        "p-shared",
+        "Shared",
+        &url,
+        vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+        vec![mapping("local-chat", "remote-chat", "chat_completions")],
+    );
+    let pool = pool(
+        &format!("pool-ac002-{tag}"),
+        "No Binding",
+        &alias,
+        Some("high"),
+        vec![candidate("p-shared", "local-chat", "remote-chat", "chat_completions", None)],
+    );
+    write_raw_gateway_config(&http_config(port, vec![provider], vec![pool]));
+    start_server(None).await.expect("start the listener");
+
+    let (status, text, body) =
+        attempt(port, &log, CHAT, chat_body(&alias, json!({}))).await;
+    let records = wait_for_usage_logs(1).await;
+    stop_server().await.expect("stop the listener");
+
+    let mut failures: Vec<String> = Vec::new();
+    if status != 200 {
+        failures.push(format!("AC-002: an undecorated candidate must serve: {status}: {text}"));
+    }
+    if let Some(body) = body {
+        if body.get("reasoning_effort").is_some()
+            || body.get("reasoningEffort").is_some()
+            || body.get("reasoning").is_some()
+            || body.get("thinking").is_some()
+            || body.get("output_config").is_some()
+        {
+            failures.push(format!("AC-002: provider default must send no control: {body}"));
+        }
+    } else {
+        failures.push("AC-002: no upstream attempt was captured".to_string());
+    }
+    let record = records
+        .iter()
+        .find(|record| record.upstream_model == "remote-chat")
+        .unwrap_or_else(|| panic!("AC-002: missing attempt row: {records:?}"));
+    let json = record_json(record);
+    if json.get("resolved_reasoning_effort").and_then(Value::as_str) != Some("auto") {
+        failures.push(format!("AC-002: resolved effort must be 'auto': {json}"));
+    }
+    if json.pointer("/native_reasoning/mode").and_then(Value::as_str) != Some("provider_default") {
+        failures.push(format!("AC-002: mode must be provider_default: {json}"));
+    }
+    if json.pointer("/native_reasoning/parameters") != Some(&json!({})) {
+        failures.push(format!("AC-002: provider_default parameters must be empty: {json}"));
+    }
+    assert!(failures.is_empty(), "AC-002 mismatches: {failures:#?}");
+}
+
+/// A `none` default never substitutes a positive effort for an undeclared
+/// disable mapping.
+#[tokio::test]
+async fn pool_reasoning_ac003_none_default_omits_positive_control() {
+    let _home = temp_home("pool-reasoning-ac003-none-default");
+    let port = free_port().await;
+    let tag = new_tag();
+    let alias = format!("free-ac003-{tag}");
+    let (url, log) = spawn_reasoning_upstream().await;
+    let provider = pool_provider(
+        "p-shared",
+        "Shared",
+        &url,
+        vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+        vec![mapping("local-chat", "remote-chat", "chat_completions")],
+    );
+    let pool = pool(
+        &format!("pool-ac003-{tag}"),
+        "None Default",
+        &alias,
+        Some("none"),
+        vec![candidate(
+            "p-shared",
+            "local-chat",
+            "remote-chat",
+            "chat_completions",
+            Some(reasoning(
+                "openai_effort",
+                Some(vec!["high"]),
+                None,
+                false,
+                vec![enum_mapping("high", "high-native")],
+            )),
+        )],
+    );
+    write_raw_gateway_config(&http_config(port, vec![provider], vec![pool]));
+    start_server(None).await.expect("start the listener");
+
+    let (status, text, body) =
+        attempt(port, &log, CHAT, chat_body(&alias, json!({}))).await;
+    let records = wait_for_usage_logs(1).await;
+    stop_server().await.expect("stop the listener");
+
+    let mut failures: Vec<String> = Vec::new();
+    if status != 200 {
+        failures.push(format!("AC-003: a none default must still serve: {status}: {text}"));
+    }
+    if let Some(body) = body {
+        if body.get("reasoning_effort").is_some()
+            || body.get("reasoningEffort").is_some()
+            || body.get("reasoning").is_some()
+            || body.get("thinking").is_some()
+            || body.get("output_config").is_some()
+        {
+            failures.push(format!("AC-003: no positive control may be sent: {body}"));
+        }
+    } else {
+        failures.push("AC-003: no upstream attempt was captured".to_string());
+    }
+    let record = records
+        .iter()
+        .find(|record| record.upstream_model == "remote-chat")
+        .unwrap_or_else(|| panic!("AC-003: missing attempt row: {records:?}"));
+    let json = record_json(record);
+    if json.get("resolved_reasoning_effort").and_then(Value::as_str) != Some("auto") {
+        failures.push(format!("AC-003: resolved effort must be 'auto': {json}"));
+    }
+    assert!(failures.is_empty(), "AC-003 mismatches: {failures:#?}");
+}
+
+/// An explicit client effort remains exact and never falls back.
+#[tokio::test]
+async fn pool_reasoning_ac004_explicit_request_strictness_guard() {
+    let _home = temp_home("pool-reasoning-ac004-strict");
+    let port = free_port().await;
+    let tag = new_tag();
+    let alias = format!("free-ac004-{tag}");
+    let (url, log) = spawn_reasoning_upstream().await;
+    let provider = pool_provider(
+        "p-shared",
+        "Shared",
+        &url,
+        vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+        vec![mapping("local-chat", "remote-chat", "chat_completions")],
+    );
+    let pool = pool(
+        &format!("pool-ac004-{tag}"),
+        "Strict",
+        &alias,
+        Some("medium"),
+        vec![candidate(
+            "p-shared",
+            "local-chat",
+            "remote-chat",
+            "chat_completions",
+            Some(reasoning(
+                "openai_effort",
+                Some(vec!["low", "medium"]),
+                None,
+                false,
+                vec![
+                    enum_mapping("low", "low-native"),
+                    enum_mapping("medium", "med-native"),
+                ],
+            )),
+        )],
+    );
+    write_raw_gateway_config(&http_config(port, vec![provider], vec![pool]));
+    start_server(None).await.expect("start the listener");
+    let (status, text) = post_json(
+        port,
+        CHAT,
+        chat_body(&alias, json!({"reasoning_effort": "high"})),
+    )
+    .await;
+    let bodies = captured_bodies(&log);
+    stop_server().await.expect("stop the listener");
+
+    assert_eq!(status, 400, "AC-004: explicit high must be rejected: {text}");
+    assert_eq!(
+        error_code(&text),
+        "unsupported_reasoning_effort",
+        "AC-004: the strict classification must be preserved: {text}"
+    );
+    assert!(bodies.is_empty(), "AC-004: no candidate may be attempted: {bodies:?}");
+}
+
+/// A declared default mapping that is cap-incompatible stays visible instead
+/// of being replaced by a lower bound.
+#[tokio::test]
+async fn pool_reasoning_ac005_declared_cap_incompatibility_stays_visible() {
+    let _home = temp_home("pool-reasoning-ac005-cap");
+    let port = free_port().await;
+    let tag = new_tag();
+    let alias = format!("free-ac005-{tag}");
+    let (url, log) = spawn_reasoning_upstream().await;
+    let provider = pool_provider(
+        "p-shared",
+        "Shared",
+        &url,
+        vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+        vec![mapping("local-anth", "remote-anth", "anthropic_messages")],
+    );
+    let pool = pool(
+        &format!("pool-ac005-{tag}"),
+        "Cap Incompatible",
+        &alias,
+        Some("high"),
+        vec![candidate(
+            "p-shared",
+            "local-anth",
+            "remote-anth",
+            "anthropic_messages",
+            Some(reasoning(
+                "anthropic_manual_budget",
+                None,
+                Some((1024, 8192)),
+                false,
+                vec![budget_mapping("medium", 2048), budget_mapping("high", 4096)],
+            )),
+        )],
+    );
+    write_raw_gateway_config(&http_config(port, vec![provider], vec![pool]));
+    start_server(None).await.expect("start the listener");
+    let (status, text) = post_json(
+        port,
+        RESP,
+        responses_body(&alias, json!({"max_output_tokens": 1024})),
+    )
+    .await;
+    let bodies = captured_bodies(&log);
+    stop_server().await.expect("stop the listener");
+
+    assert_eq!(status, 400, "AC-005: a cap-incompatible declaration must reject: {text}");
+    assert_eq!(
+        error_code(&text),
+        "reasoning_output_limit_incompatible",
+        "AC-005: the cap classification must be preserved: {text}"
+    );
+    let message = error_text(&text);
+    assert!(message.contains("max_output_tokens") && message.contains("4096"),
+        "AC-005: the cap error must name the field and budget: {message}");
+    assert!(bodies.is_empty(), "AC-005: no lower effort may be attempted: {bodies:?}");
+}
+
+/// A default whose only declaration has no currently valid source stays
+/// rejected by the public save boundary.
+#[test]
+fn pool_reasoning_ac005_save_rejects_declared_invalid_default() {
+    super::with_temp_home("pool-reasoning-ac005-save", |_home| {
+        write_raw_gateway_config(&config_with(
+            vec![pool_provider(
+                "p-shared",
+                "Shared",
+                "https://shared.example.invalid/v1",
+                vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+                vec![],
+            )],
+            vec![],
+            vec![],
+        ));
+        let baseline_bytes = encrypted_config_bytes();
+        let result = upsert(pool(
+            "pool-ac005-save",
+            "Declared Invalid",
+            "free-ac005-save",
+            Some("high"),
+            vec![candidate(
+                "p-shared",
+                "local-chat",
+                "remote-chat",
+                "chat_completions",
+                Some(reasoning(
+                    "openai_effort",
+                    Some(vec!["high"]),
+                    None,
+                    false,
+                    vec![enum_mapping("high", "high-native")],
+                )),
+            )],
+        ));
+        assert!(result.is_err(), "AC-005: a declared-but-invalid default must be rejected");
+        assert_eq!(
+            encrypted_config_bytes(),
+            baseline_bytes,
+            "AC-005: a rejected save must preserve the encrypted bytes"
+        );
+    });
+}
+
+/// An ordered fallback source that declares only the resolved fallback effort
+/// is attempted with that control after the regular stage is exhausted.
+#[tokio::test]
+async fn pool_reasoning_ac007_ordered_fallback_uses_resolved_effort() {
+    let _home = temp_home("pool-reasoning-ac007-fallback");
+    let port = free_port().await;
+    let tag = new_tag();
+    let alias = format!("free-ac007-{tag}");
+    let (url, log) = spawn_mock_upstream(|captured| {
+        let model = serde_json::from_slice::<Value>(&captured.body)
+            .ok()
+            .and_then(|value| value.get("model").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        if model == "remote-chat" {
+            MockReply::Json(
+                429,
+                json!({"error": {"type": "FreeUsageLimitError", "message": "free usage limit reached"}}),
+            )
+        } else {
+            MockReply::Json(
+                200,
+                json!({
+                    "id": "chatcmpl-1", "object": "chat.completion", "model": "remote-med",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }),
+            )
+        }
+    })
+    .await;
+
+    let provider = pool_provider(
+        "p-shared",
+        "Shared",
+        &url,
+        vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+        vec![
+            mapping("local-chat", "remote-chat", "chat_completions"),
+            mapping_with_efforts("local-med", "remote-med", "chat_completions", vec!["medium"]),
+        ],
+    );
+    let mut pool = pool(
+        &format!("pool-ac007-{tag}"),
+        "Ordered Fallback",
+        &alias,
+        Some("high"),
+        vec![candidate(
+            "p-shared",
+            "local-chat",
+            "remote-chat",
+            "chat_completions",
+            Some(reasoning(
+                "openai_effort",
+                Some(vec!["high"]),
+                None,
+                false,
+                vec![enum_mapping("high", "high-native")],
+            )),
+        )],
+    );
+    pool["fallback_models"] = json!(["local-med"]);
+    write_raw_gateway_config(&http_config(port, vec![provider], vec![pool]));
+    start_server(None).await.expect("start the listener");
+
+    let (status, text) = post_json(port, CHAT, chat_body(&alias, json!({}))).await;
+    let bodies = captured_bodies(&log);
+    stop_server().await.expect("stop the listener");
+
+    let mut failures: Vec<String> = Vec::new();
+    if status != 200 {
+        failures.push(format!("AC-007: the fallback stage must serve: {status}: {text}"));
+    }
+    if bodies.len() != 2 {
+        failures.push(format!("AC-007: regular then fallback must be attempted: {bodies:?}"));
+    } else {
+        if bodies[0].get("reasoning_effort").and_then(Value::as_str) != Some("high-native") {
+            failures.push(format!("AC-007: regular candidate must send high: {}", bodies[0]));
+        }
+        if bodies[1].get("reasoning_effort").and_then(Value::as_str) != Some("medium") {
+            failures.push(format!("AC-007: fallback must send medium: {}", bodies[1]));
+        }
+    }
+    let records = wait_for_usage_logs(2).await;
+    let regular = records
+        .iter()
+        .find(|record| record.upstream_model == "remote-chat")
+        .unwrap_or_else(|| panic!("AC-007: missing regular row: {records:?}"));
+    let regular_json = record_json(regular);
+    if regular_json
+        .get("resolved_reasoning_effort")
+        .and_then(Value::as_str)
+        != Some("high")
+    {
+        failures.push(format!(
+            "AC-007: regular row must resolve high: {regular_json}"
+        ));
+    }
+    let fallback = records
+        .iter()
+        .find(|record| record.upstream_model == "remote-med")
+        .unwrap_or_else(|| panic!("AC-007: missing fallback row: {records:?}"));
+    let json = record_json(fallback);
+    if json.get("resolved_reasoning_effort").and_then(Value::as_str) != Some("medium") {
+        failures.push(format!("AC-007: fallback row must resolve medium: {json}"));
+    }
+    if json.pointer("/native_reasoning/parameters/reasoning_effort").and_then(Value::as_str)
+        != Some("medium")
+    {
+        failures.push(format!("AC-007: fallback native control must be medium: {json}"));
+    }
+    assert!(failures.is_empty(), "AC-007 mismatches: {failures:#?}");
+}
+
+/// An eligible probe with no mapping for the pool default is attempted with
+/// its highest bound effort.
+#[tokio::test]
+async fn pool_reasoning_ac009_eligible_probe_uses_resolved_effort() {
+    let _home = temp_home("pool-reasoning-ac009-probe");
+    let port = free_port().await;
+    let tag = new_tag();
+    let alias = format!("free-ac009-{tag}");
+    let (url, log) = spawn_reasoning_upstream().await;
+    let mut probe_mapping = mapping("local-probe", "remote-probe", "chat_completions");
+    probe_mapping["auto_disabled"] = json!(true);
+    probe_mapping["disabled_reason"] = json!("HTTP 500 upstream error");
+    probe_mapping["disabled_at"] = json!(1);
+    probe_mapping["consecutive_failures"] = json!(3);
+    let provider = pool_provider(
+        "p-shared",
+        "Shared",
+        &url,
+        vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+        vec![probe_mapping],
+    );
+    let pool = pool(
+        &format!("pool-ac009-{tag}"),
+        "Probe Fallback",
+        &alias,
+        Some("high"),
+        vec![candidate(
+            "p-shared",
+            "local-probe",
+            "remote-probe",
+            "chat_completions",
+            Some(reasoning(
+                "openai_effort",
+                Some(vec!["medium"]),
+                None,
+                false,
+                vec![enum_mapping("medium", "med-native")],
+            )),
+        )],
+    );
+    write_raw_gateway_config(&http_config(port, vec![provider], vec![pool]));
+    start_server(None).await.expect("start the listener");
+
+    let (status, text, body) = attempt(port, &log, CHAT, chat_body(&alias, json!({}))).await;
+    let records = wait_for_usage_logs(1).await;
+    let stored = crate::ai_gateway::storage::read_config().expect("read config");
+    stop_server().await.expect("stop the listener");
+
+    let mut failures: Vec<String> = Vec::new();
+    if status != 200 {
+        failures.push(format!("AC-009: an eligible probe must serve: {status}: {text}"));
+    }
+    if body.as_ref().and_then(|body| body.get("reasoning_effort").and_then(Value::as_str))
+        != Some("med-native")
+    {
+        failures.push(format!("AC-009: probe must send its own control: {body:?}"));
+    }
+    let record = records
+        .iter()
+        .find(|record| record.upstream_model == "remote-probe")
+        .unwrap_or_else(|| panic!("AC-009: missing probe row: {records:?}"));
+    let json = record_json(record);
+    if json.get("resolved_reasoning_effort").and_then(Value::as_str) != Some("medium") {
+        failures.push(format!("AC-009: probe row must resolve medium: {json}"));
+    }
+    if json.pointer("/native_reasoning/parameters/reasoning_effort").and_then(Value::as_str)
+        != Some("med-native")
+    {
+        failures.push(format!("AC-009: probe native control must be med-native: {json}"));
+    }
+    let stored_provider = stored
+        .providers
+        .iter()
+        .find(|provider| provider.id == "p-shared")
+        .expect("provider persists");
+    let stored_mapping = stored_provider
+        .mappings
+        .iter()
+        .find(|mapping| mapping.local_model == "local-probe")
+        .expect("probed mapping persists");
+    if stored_mapping.auto_disabled {
+        failures.push("AC-009: a successful probe must clear the row health".to_string());
+    }
+    assert!(failures.is_empty(), "AC-009 mismatches: {failures:#?}");
+}
+
+/// The public save and reload preserve the exact pool, candidate and reasoning
+/// JSON shapes and the schema version.
+#[test]
+fn pool_reasoning_round_trip_preserves_json_shape() {
+    super::with_temp_home("pool-reasoning-round-trip-shape", |_home| {
+        let provider = pool_provider(
+            "p-shared",
+            "Shared",
+            "https://shared.example.invalid/v1",
+            vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+            vec![mapping("local-chat", "remote-chat", "chat_completions")],
+        );
+        write_raw_gateway_config(&config_with(vec![provider], vec![], vec![]));
+        upsert(pool(
+            "pool-shape",
+            "Shape",
+            "free-shape",
+            Some("high"),
+            vec![candidate(
+                "p-shared",
+                "local-chat",
+                "remote-chat",
+                "chat_completions",
+                Some(reasoning(
+                    "openai_effort",
+                    Some(vec!["med-native", "high-native"]),
+                    None,
+                    false,
+                    vec![enum_mapping("medium", "med-native"), enum_mapping("high", "high-native")],
+                )),
+            )],
+        ))
+        .expect("a declared default must save");
+        let raw = read_raw_gateway_config();
+        let keys = |value: &Value| {
+            let mut keys: Vec<String> = value
+                .as_object()
+                .expect("object shape")
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort();
+            keys
+        };
+        let stored = pool_of(&raw, "pool-shape");
+        assert_eq!(raw["schema_version"], json!(GATEWAY_CONFIG_SCHEMA_VERSION));
+        assert_eq!(
+            keys(stored),
+            vec!["candidates", "default_reasoning_effort", "enabled", "id", "model", "name"],
+            "the stored pool must gain no field: {stored}"
+        );
+        assert_eq!(stored["default_reasoning_effort"], "high");
+        assert_eq!(
+            keys(&stored["candidates"][0]),
+            vec!["local_model", "protocol", "provider_id", "reasoning", "upstream_model", "weight"],
+            "the stored candidate must gain no field: {stored}"
+        );
+        assert_eq!(
+            keys(&stored["candidates"][0]["reasoning"]),
+            vec!["mappings", "profile", "supports_disable", "values"],
+            "the stored reasoning must gain no field: {stored}"
+        );
+    });
+}
+
+/// Static coverage still counts only direct mappings, including for a pool
+/// whose default is served by a lower bound on one candidate.
+#[test]
+fn pool_reasoning_ac008_static_coverage_counts_direct_mappings_only() {
+    super::with_temp_home("pool-reasoning-ac008-catalog", |_home| {
+        let tag = new_tag();
+        let candidate_a = candidate(
+            "p-shared",
+            "local-a",
+            "remote-a",
+            "chat_completions",
+            Some(reasoning(
+                "openai_effort",
+                Some(vec!["low", "medium"]),
+                None,
+                false,
+                vec![enum_mapping("medium", "med-native")],
+            )),
+        );
+        let candidate_b = candidate(
+            "p-shared",
+            "local-b",
+            "remote-b",
+            "chat_completions",
+            Some(reasoning(
+                "openai_effort",
+                Some(vec!["high"]),
+                None,
+                false,
+                vec![enum_mapping("high", "high-native")],
+            )),
+        );
+        let pool = pool(
+            &format!("pool-ac008-{tag}"),
+            "Catalog",
+            &format!("free-ac008-{tag}"),
+            Some("high"),
+            vec![candidate_a, candidate_b],
+        );
+        let provider = pool_provider(
+            "p-shared",
+            "Shared",
+            "https://shared.example.invalid/v1",
+            vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+            vec![
+                mapping("local-a", "remote-a", "chat_completions"),
+                mapping("local-b", "remote-b", "chat_completions"),
+            ],
+        );
+        write_raw_gateway_config(&config_with(vec![provider], vec![], vec![pool]));
+        let statuses = ai_gateway_model_pools_status().expect("pool status");
+        let value = serde_json::to_value(&statuses).expect("serialize pool status");
+        let entry = value
+            .as_array()
+            .expect("status array")
+            .iter()
+            .find(|pool| pool["id"] == format!("pool-ac008-{tag}"))
+            .unwrap_or_else(|| panic!("missing pool status row: {value}"));
+        let coverage = entry["reasoning_coverage"]
+            .as_array()
+            .expect("reasoning coverage");
+        let high = coverage
+            .iter()
+            .find(|row| row["effort"] == "high")
+            .expect("high coverage row");
+        assert_eq!(high["mapped_candidates"], 1, "only the direct high mapping counts: {entry}");
+        assert_eq!(high["total_candidates"], 2, "{entry}");
+    });
+}
+
+/// A concrete default with no declaration at all is accepted and persisted.
+#[test]
+fn pool_reasoning_save_accepts_undeclared_concrete_default() {
+    super::with_temp_home("pool-reasoning-save-absent-default", |_home| {
+        let provider = pool_provider(
+            "p-shared",
+            "Shared",
+            "https://shared.example.invalid/v1",
+            vec![pool_key("key-shared", "Shared", "sk-shared", true)],
+            vec![mapping("local-chat", "remote-chat", "chat_completions")],
+        );
+        write_raw_gateway_config(&config_with(vec![provider], vec![], vec![]));
+        upsert(pool(
+            "pool-absent",
+            "Absent",
+            "free-absent",
+            Some("high"),
+            vec![candidate(
+                "p-shared",
+                "local-chat",
+                "remote-chat",
+                "chat_completions",
+                None,
+            )],
+        ))
+        .expect("a concrete default with no declaration must be accepted");
+        let raw = read_raw_gateway_config();
+        assert_eq!(
+            pool_of(&raw, "pool-absent")["default_reasoning_effort"], "high",
+            "the absent-declaration default must persist: {raw}"
+        );
     });
 }

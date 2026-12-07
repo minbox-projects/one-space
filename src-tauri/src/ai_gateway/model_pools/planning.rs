@@ -83,8 +83,13 @@ pub(in crate::ai_gateway) fn plan_pool_request(
     // Resolve each candidate's native reasoning control (or rejection) before
     // any scheduler/health mutation. The configured union spans the regular
     // candidates and every auto-expanded fallback source. An `auto` preference
-    // keeps every candidate and injects no control.
+    // keeps every candidate and injects no control. When the client omitted an
+    // effort and the pool default is concrete, a candidate that declares no
+    // mapping for the default serves its highest bound positive effort or its
+    // provider default instead of being excluded; an explicit client effort keeps
+    // the strict exact-match classification.
     let preference = super::super::reasoning::resolve_pool_preference(pool, request.requested);
+    let fallback_default = request.requested.is_none().then_some(preference).flatten();
     let (fallback_groups, fallback_candidates) = expand_pool_fallback_groups(config, pool);
     let mut natives: Vec<Option<PoolNativeReasoning>> = Vec::with_capacity(pool.candidates.len());
     let mut fallback_natives: Vec<Option<PoolNativeReasoning>> =
@@ -95,13 +100,22 @@ pub(in crate::ai_gateway) fn plan_pool_request(
         let mut compatible = 0usize;
         let mut cap_budget: Option<u32> = None;
         let mut reasons: Vec<String> = Vec::new();
-        let mut classify =
-            |candidate: &ModelPoolCandidate| match super::super::reasoning::classify_candidate_reasoning(
-                config,
-                candidate,
-                preference,
-                &request.cap,
-            ) {
+        let mut classify = |candidate: &ModelPoolCandidate| {
+            let outcome = match fallback_default {
+                Some(default) => super::super::reasoning::classify_pool_default_reasoning(
+                    config,
+                    candidate,
+                    default,
+                    &request.cap,
+                ),
+                None => super::super::reasoning::classify_candidate_reasoning(
+                    config,
+                    candidate,
+                    preference,
+                    &request.cap,
+                ),
+            };
+            match outcome {
                 super::super::reasoning::CandidateReasoning::Unmapped => None,
                 super::super::reasoning::CandidateReasoning::Invalid(reason) => {
                     declarations += 1;
@@ -120,7 +134,8 @@ pub(in crate::ai_gateway) fn plan_pool_request(
                     compatible += 1;
                     Some(control)
                 }
-            };
+            }
+        };
         for candidate in &pool.candidates {
             let native = classify(candidate);
             natives.push(native);
@@ -129,7 +144,9 @@ pub(in crate::ai_gateway) fn plan_pool_request(
             let native = classify(candidate);
             fallback_natives.push(native);
         }
-        if declarations == 0 {
+        // An absent declaration is a supported fallback, so only an explicit
+        // request can be answered with "nothing declares this effort".
+        if declarations == 0 && fallback_default.is_none() {
             return Some(PoolPlan::Rejected {
                 status: 400,
                 code: "unsupported_reasoning_effort",
