@@ -7170,6 +7170,12 @@
         },
         {
           "file": "src/lib/aiGateway/types.ts",
+          "name": "ContextPriceTier",
+          "kind": "interface",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/aiGateway/types.ts",
           "name": "ContextWindowPresetItem",
           "kind": "interface",
           "visibility": "public"
@@ -7261,6 +7267,12 @@
         {
           "file": "src/lib/aiGateway/types.ts",
           "name": "GatewayPriceDraft",
+          "kind": "type",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/aiGateway/types.ts",
+          "name": "GatewayPriceDraftContextTier",
           "kind": "type",
           "visibility": "public"
         },
@@ -10470,6 +10482,30 @@
         },
         {
           "file": "src/lib/remoteBot.ts",
+          "name": "ExternalOpenCodeSessionInfo",
+          "kind": "interface",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
+          "name": "HostedSessionInfo",
+          "kind": "interface",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
+          "name": "OpenCodeInstalledVersion",
+          "kind": "interface",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
+          "name": "OpenCodeTodoInfo",
+          "kind": "interface",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
           "name": "RemoteBotConfig",
           "kind": "interface",
           "visibility": "public"
@@ -10478,6 +10514,12 @@
           "file": "src/lib/remoteBot.ts",
           "name": "RemoteBotStatus",
           "kind": "interface",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
+          "name": "SessionHostingDecisionMode",
+          "kind": "type",
           "visibility": "public"
         },
         {
@@ -10494,7 +10536,31 @@
         },
         {
           "file": "src/lib/remoteBot.ts",
+          "name": "remoteBotGetHostedSessions",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
+          "name": "remoteBotGetRunningOpencodeSessions",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
           "name": "remoteBotGetStatus",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
+          "name": "remoteBotListInstalledOpencode",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "src/lib/remoteBot.ts",
+          "name": "remoteBotProbeOpencode",
           "kind": "function",
           "visibility": "public"
         },
@@ -12883,6 +12949,7 @@
         "src/components/settings/common/SettingSelect.test.tsx",
         "src/components/settings/sections/ServerMonitorSettings.test.tsx",
         "src/components/settings/sections/services/CloudAgentSettingsPanel.test.tsx",
+        "src/components/settings/sections/services/RemoteBotSettingsPanel.test.tsx",
         "src/components/settings/types.test.ts",
         "src/components/sshTunnels/SshCommonPortManagerDialog.test.tsx",
         "src/components/toolbox/ToolShell.test.tsx",
@@ -14049,6 +14116,16 @@
         },
         {
           "kind": "imports",
+          "from": "src/components/AiGateway/modelPool/FallbackModelsSection.tsx#FallbackModelsSection",
+          "to": "src/components/AiGateway/gatewayShared.ts#protocolBadgeClass"
+        },
+        {
+          "kind": "imports",
+          "from": "src/components/AiGateway/modelPool/FallbackModelsSection.tsx#FallbackModelsSection",
+          "to": "src/components/AiGateway/gatewayShared.ts#protocolShortLabel"
+        },
+        {
+          "kind": "imports",
           "from": "src/components/AiGateway/modelPool/ReasoningEditor.tsx#ReasoningEditor",
           "to": "src/components/AiGateway/modelPool/reasoningDraft.ts#candidateNativeEfforts"
         },
@@ -14226,6 +14303,16 @@
           "kind": "imports",
           "from": "src/components/AiGateway/usageLogs/CostDetail.tsx#CostDetail",
           "to": "src/components/AiGateway/usageLogs/formatting.ts#formatCostRate"
+        },
+        {
+          "kind": "imports",
+          "from": "src/components/AiGateway/usageLogs/LogRecordRow.tsx#LogRecordRow",
+          "to": "src/components/AiGateway/gatewayShared.ts#protocolBadgeClass"
+        },
+        {
+          "kind": "imports",
+          "from": "src/components/AiGateway/usageLogs/LogRecordRow.tsx#LogRecordRow",
+          "to": "src/components/AiGateway/gatewayShared.ts#protocolShortLabel"
         },
         {
           "kind": "imports",
@@ -19785,6 +19872,11 @@
         {
           "kind": "imports",
           "from": "src/lib/aiGateway/prices.ts#draftToPriceRow",
+          "to": "src/lib/aiGateway/types.ts#ContextPriceTier"
+        },
+        {
+          "kind": "imports",
+          "from": "src/lib/aiGateway/prices.ts#draftToPriceRow",
           "to": "src/lib/aiGateway/types.ts#GatewayPriceDraft"
         },
         {
@@ -21071,6 +21163,7 @@
         "src/components/settings/sections/services/CloudAgentSettingsPanel.tsx",
         "src/components/settings/sections/services/ProtocolRouterSettingsPanel.tsx",
         "src/components/settings/sections/services/ProxySettingsPanel.tsx",
+        "src/components/settings/sections/services/RemoteBotSettingsPanel.test.tsx",
         "src/components/settings/sections/services/RemoteBotSettingsPanel.tsx",
         "src/components/settings/sections/services/SslCertificateSettingsPanel.tsx",
         "src/components/settings/settingsContainer/actions.ts",
@@ -21378,9 +21471,52 @@
       "aliases": [],
       "module_root": "tools",
       "entries": [
+        "tools/check-agent-docs.mjs",
         "tools/measure-ai-gateway.mjs"
       ],
       "symbols": [
+        {
+          "file": "tools/check-agent-docs.mjs",
+          "name": "RULES",
+          "kind": "variable",
+          "visibility": "public"
+        },
+        {
+          "file": "tools/check-agent-docs.mjs",
+          "name": "checkAll",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "tools/check-agent-docs.mjs",
+          "name": "countLines",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "tools/check-agent-docs.mjs",
+          "name": "findLongFiles",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "tools/check-agent-docs.mjs",
+          "name": "findRawSelectFiles",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "tools/check-agent-docs.mjs",
+          "name": "isExcludedName",
+          "kind": "function",
+          "visibility": "public"
+        },
+        {
+          "file": "tools/check-agent-docs.mjs",
+          "name": "listFiles",
+          "kind": "function",
+          "visibility": "public"
+        },
         {
           "file": "tools/measure-ai-gateway.mjs",
           "name": "BEHAVIOR_CASES",
@@ -21441,6 +21577,7 @@
         "tools/measure-core-workflows.mjs"
       ],
       "tests": [
+        "tools/check-agent-docs.test.mjs",
         "tools/diagnose-deepseek-cache.test.mjs",
         "tools/measure-ai-gateway.test.mjs"
       ],
@@ -21449,6 +21586,8 @@
       "owner_role": "shared",
       "responsibility": "Discovered typescript module at tools",
       "read_scope": [
+        "tools/check-agent-docs.mjs",
+        "tools/check-agent-docs.test.mjs",
         "tools/diagnose-deepseek-cache.mjs",
         "tools/diagnose-deepseek-cache.test.mjs",
         "tools/measure-ai-gateway.mjs",
