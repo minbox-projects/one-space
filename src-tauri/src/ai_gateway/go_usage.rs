@@ -1,13 +1,12 @@
+use super::snapshot_cache::{fetch_snapshot, is_snapshot_fresh, SnapshotCache, SnapshotErrors, SnapshotLookup};
 use super::templates::effective_quota_strategy;
 use super::types_config::QuotaStrategy;
 use super::{storage, GatewayConfig, GatewayUpstreamProvider};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::watch;
 
 pub(in crate::ai_gateway) const GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 pub(in crate::ai_gateway) const GO_USAGE_CACHE_TTL_MS: u64 = 300_000;
@@ -110,199 +109,21 @@ pub(in crate::ai_gateway) fn resolve_go_usage_request(
     })
 }
 
+#[allow(dead_code)]
 pub(in crate::ai_gateway) fn is_go_usage_cache_fresh(cached_at_ms: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(cached_at_ms) < GO_USAGE_CACHE_TTL_MS
+    is_snapshot_fresh(cached_at_ms, now_ms, GO_USAGE_CACHE_TTL_MS)
 }
 
-struct CachedGoUsage {
-    generation: u64,
-    api_key: String,
-    base_url: String,
-    cached_at_ms: u64,
-    snapshot: ProviderGoUsage,
-}
+/// Go-usage snapshots cached per provider with one in-flight usage fetch per
+/// source identity.
+pub(in crate::ai_gateway) type GoUsageCache =
+    SnapshotCache<ProviderGoUsage, GO_USAGE_CACHE_TTL_MS>;
 
-/// Exact source identity of one Go-usage lookup. Concurrent lookups may share a
-/// fetch only when the provider, pinned key, base URL, effective policy and
-/// global proxy generation all match, so a rotated key, changed endpoint or
-/// switched transport never receives another source's result.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct GoUsageSourceIdentity {
-    provider_id: String,
-    api_key: String,
-    base_url: String,
-    policy: &'static str,
-    generation: u64,
-}
-
-/// One in-flight Go-usage fetch. The watch channel publishes the settled result
-/// to every follower. Its own keep-alive receiver keeps the channel open even
-/// when a follower subscribes only after the owner settled, so the published
-/// result can never be lost.
-struct GoUsageFlight {
-    tx: watch::Sender<Option<Result<ProviderGoUsage, String>>>,
-    _keepalive: watch::Receiver<Option<Result<ProviderGoUsage, String>>>,
-}
-
-/// Ownership token of one in-flight Go-usage fetch. Dropping it before
-/// completion (a cancelled caller) settles the flight with an error and removes
-/// only its own entry, so a replacement flight is never cleared.
-struct GoUsageFlightOwner<'a> {
-    cache: &'a Mutex<GoUsageCache>,
-    identity: GoUsageSourceIdentity,
-    flight: Arc<GoUsageFlight>,
-}
-
-impl GoUsageFlightOwner<'_> {
-    fn finish(self, result: Result<ProviderGoUsage, String>) {
-        let _ = self.flight.tx.send(Some(result));
-    }
-
-    fn clear(&self) {
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cache
-            .flights
-            .get(&self.identity)
-            .is_some_and(|existing| Arc::ptr_eq(existing, &self.flight))
-        {
-            cache.flights.remove(&self.identity);
-        }
-    }
-}
-
-impl Drop for GoUsageFlightOwner<'_> {
-    fn drop(&mut self) {
-        let unfinished = self.flight.tx.borrow().is_none();
-        if unfinished {
-            let _ = self
-                .flight
-                .tx
-                .send(Some(Err("Go usage lookup was cancelled".to_string())));
-        }
-        self.clear();
-    }
-}
-
-/// Await and reuse the owner's in-flight result without another fetch.
-async fn wait_for_go_usage_flight(flight: Arc<GoUsageFlight>) -> Result<ProviderGoUsage, String> {
-    let mut rx = flight.tx.subscribe();
-    if let Some(result) = rx.borrow().clone() {
-        return result;
-    }
-    loop {
-        if rx.changed().await.is_err() {
-            return rx.borrow().clone().unwrap_or_else(|| {
-                Err("Go usage lookup ended without a result".to_string())
-            });
-        }
-        if let Some(result) = rx.borrow().clone() {
-            return result;
-        }
-    }
-}
-
-enum GoUsageStart<'a> {
-    Cached(ProviderGoUsage),
-    Join(Arc<GoUsageFlight>),
-    Own(GoUsageFlightOwner<'a>),
-}
-
-pub(in crate::ai_gateway) struct GoUsageCache {
-    entries: HashMap<String, CachedGoUsage>,
-    flights: HashMap<GoUsageSourceIdentity, Arc<GoUsageFlight>>,
-}
-
-impl GoUsageCache {
-    pub(in crate::ai_gateway) fn new() -> Self {
-        Self {
-            entries: HashMap::new(),
-            flights: HashMap::new(),
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(in crate::ai_gateway) fn get_fresh(
-        &self,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        force_refresh: bool,
-    ) -> Option<ProviderGoUsage> {
-        self.get_fresh_at(
-            super::current_proxy_generation(),
-            provider_id,
-            api_key,
-            base_url,
-            now_ms,
-            force_refresh,
-        )
-    }
-
-    fn get_fresh_at(
-        &self,
-        generation: u64,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        force_refresh: bool,
-    ) -> Option<ProviderGoUsage> {
-        if force_refresh {
-            return None;
-        }
-        self.entries.get(provider_id).and_then(|entry| {
-            (entry.generation == generation
-                && entry.api_key == api_key
-                && entry.base_url == base_url
-                && is_go_usage_cache_fresh(entry.cached_at_ms, now_ms))
-            .then(|| entry.snapshot.clone())
-        })
-    }
-
-    #[allow(dead_code)]
-    pub(in crate::ai_gateway) fn store(
-        &mut self,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        snapshot: ProviderGoUsage,
-    ) {
-        self.store_at(
-            super::current_proxy_generation(),
-            provider_id,
-            api_key,
-            base_url,
-            now_ms,
-            snapshot,
-        );
-    }
-
-    fn store_at(
-        &mut self,
-        generation: u64,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        snapshot: ProviderGoUsage,
-    ) {
-        self.entries.insert(
-            provider_id.to_string(),
-            CachedGoUsage {
-                generation,
-                api_key: api_key.to_string(),
-                base_url: base_url.to_string(),
-                cached_at_ms: now_ms,
-                snapshot,
-            },
-        );
-    }
-}
+const GO_USAGE_SNAPSHOT_ERRORS: SnapshotErrors = SnapshotErrors {
+    cache_unavailable: "Go usage cache is unavailable",
+    cancelled: "Go usage lookup was cancelled",
+    ended_without_result: "Go usage lookup ended without a result",
+};
 
 pub(in crate::ai_gateway) async fn provider_go_usage_with<F, Fut>(
     config: &GatewayConfig,
@@ -326,86 +147,23 @@ where
         api_key,
         policy,
     } = resolve_go_usage_request(config, provider)?;
-    let generation = super::current_proxy_generation();
-    let identity = GoUsageSourceIdentity {
-        provider_id: provider_id.to_string(),
-        api_key: api_key.clone(),
-        base_url: provider.base_url.clone(),
-        policy: go_usage_policy_identity(policy),
-        generation,
-    };
-
-    let start = {
-        let mut guard = cache
-            .lock()
-            .map_err(|_| "Go usage cache is unavailable".to_string())?;
-        if let Some(snapshot) = guard.get_fresh_at(
-            generation,
-            provider_id,
-            &api_key,
-            &provider.base_url,
-            now_ms,
+    fetch_snapshot(
+        cache,
+        SnapshotLookup {
+            provider_id: provider_id.to_string(),
+            api_key,
+            base_url: provider.base_url.clone(),
+            url,
+            policy: go_usage_policy_identity(policy),
+            generation: super::current_proxy_generation(),
             force_refresh,
-        ) {
-            GoUsageStart::Cached(snapshot)
-        } else if let Some(flight) = guard.flights.get(&identity) {
-            GoUsageStart::Join(Arc::clone(flight))
-        } else {
-            let (tx, keepalive) = watch::channel(None);
-            let flight = Arc::new(GoUsageFlight {
-                tx,
-                _keepalive: keepalive,
-            });
-            guard
-                .flights
-                .insert(identity.clone(), Arc::clone(&flight));
-            GoUsageStart::Own(GoUsageFlightOwner {
-                cache,
-                identity: identity.clone(),
-                flight,
-            })
-        }
-    };
-
-    let owner = match start {
-        GoUsageStart::Cached(snapshot) => return Ok(snapshot),
-        GoUsageStart::Join(flight) => return wait_for_go_usage_flight(flight).await,
-        GoUsageStart::Own(owner) => owner,
-    };
-
-    let result = match fetch(url, api_key.clone()).await {
-        Ok(body) => parse_go_usage(&body),
-        Err(error) => Err(error),
-    };
-    let result = match result {
-        Ok(snapshot) => {
-            let stored = cache
-                .lock()
-                .map_err(|_| "Go usage cache is unavailable".to_string())
-                .map(|mut cache| {
-                    // A late result may settle its own callers, but it must
-                    // never replace a newer generation's cache entry.
-                    if super::current_proxy_generation() == generation {
-                        cache.store_at(
-                            generation,
-                            provider_id,
-                            &api_key,
-                            &provider.base_url,
-                            now_ms,
-                            snapshot.clone(),
-                        );
-                    }
-                });
-            match stored {
-                Ok(()) => Ok(snapshot),
-                Err(error) => Err(error),
-            }
-        }
-        Err(error) => Err(error),
-    };
-
-    owner.finish(result.clone());
-    result
+        },
+        GO_USAGE_SNAPSHOT_ERRORS,
+        now_ms,
+        fetch,
+        parse_go_usage,
+    )
+    .await
 }
 
 static GO_USAGE_CACHE: OnceLock<Mutex<GoUsageCache>> = OnceLock::new();
@@ -419,7 +177,7 @@ pub(in crate::ai_gateway) async fn ai_gateway_provider_go_usage_with<F, Fut>(
 ) -> Result<ProviderGoUsage, String>
 where
     F: FnOnce(String, String) -> Fut,
-    Fut: Future<Output = Result<String, String>>,
+    Fut: std::future::Future<Output = Result<String, String>>,
 {
     let config = storage::read_config()?;
     provider_go_usage_with(

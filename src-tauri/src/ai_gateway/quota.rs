@@ -1,13 +1,12 @@
+use super::snapshot_cache::{fetch_snapshot, is_snapshot_fresh, SnapshotCache, SnapshotErrors, SnapshotLookup};
 use super::templates::effective_quota_strategy;
 use super::types_config::QuotaStrategy;
 use super::{storage, GatewayConfig, GatewayUpstreamProvider};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::watch;
 
 pub(in crate::ai_gateway) const COMMANDCODE_QUOTA_URL: &str =
     "https://api.commandcode.ai/alpha/billing/credits";
@@ -133,199 +132,20 @@ pub(in crate::ai_gateway) fn resolve_quota_request(
     })
 }
 
+#[allow(dead_code)]
 pub(in crate::ai_gateway) fn is_quota_cache_fresh(cached_at_ms: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(cached_at_ms) < QUOTA_CACHE_TTL_MS
+    is_snapshot_fresh(cached_at_ms, now_ms, QUOTA_CACHE_TTL_MS)
 }
 
-struct CachedQuota {
-    generation: u64,
-    api_key: String,
-    base_url: String,
-    cached_at_ms: u64,
-    snapshot: ProviderQuota,
-}
+/// Quota snapshots cached per provider with one in-flight CommandCode credits
+/// fetch per source identity.
+pub(in crate::ai_gateway) type QuotaCache = SnapshotCache<ProviderQuota, QUOTA_CACHE_TTL_MS>;
 
-/// Exact source identity of one quota lookup. Concurrent lookups may share a
-/// fetch only when the provider, pinned key, base URL, effective policy and
-/// global proxy generation all match, so a rotated key, changed endpoint or
-/// switched transport never receives another source's result.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct QuotaSourceIdentity {
-    provider_id: String,
-    api_key: String,
-    base_url: String,
-    policy: &'static str,
-    generation: u64,
-}
-
-/// One in-flight quota fetch. The watch channel publishes the settled result
-/// to every follower. Its own keep-alive receiver keeps the channel open even
-/// when a follower subscribes only after the owner settled, so the published
-/// result can never be lost.
-struct QuotaFlight {
-    tx: watch::Sender<Option<Result<ProviderQuota, String>>>,
-    _keepalive: watch::Receiver<Option<Result<ProviderQuota, String>>>,
-}
-
-/// Ownership token of one in-flight quota fetch. Dropping it before completion
-/// (a cancelled caller) settles the flight with an error and removes only its
-/// own entry, so a replacement flight is never cleared.
-struct QuotaFlightOwner<'a> {
-    cache: &'a Mutex<QuotaCache>,
-    identity: QuotaSourceIdentity,
-    flight: Arc<QuotaFlight>,
-}
-
-impl QuotaFlightOwner<'_> {
-    fn finish(self, result: Result<ProviderQuota, String>) {
-        let _ = self.flight.tx.send(Some(result));
-    }
-
-    fn clear(&self) {
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cache
-            .flights
-            .get(&self.identity)
-            .is_some_and(|existing| Arc::ptr_eq(existing, &self.flight))
-        {
-            cache.flights.remove(&self.identity);
-        }
-    }
-}
-
-impl Drop for QuotaFlightOwner<'_> {
-    fn drop(&mut self) {
-        let unfinished = self.flight.tx.borrow().is_none();
-        if unfinished {
-            let _ = self
-                .flight
-                .tx
-                .send(Some(Err("quota lookup was cancelled".to_string())));
-        }
-        self.clear();
-    }
-}
-
-/// Await and reuse the owner's in-flight result without another fetch.
-async fn wait_for_quota_flight(flight: Arc<QuotaFlight>) -> Result<ProviderQuota, String> {
-    let mut rx = flight.tx.subscribe();
-    if let Some(result) = rx.borrow().clone() {
-        return result;
-    }
-    loop {
-        if rx.changed().await.is_err() {
-            return rx.borrow().clone().unwrap_or_else(|| {
-                Err("quota lookup ended without a result".to_string())
-            });
-        }
-        if let Some(result) = rx.borrow().clone() {
-            return result;
-        }
-    }
-}
-
-enum QuotaStart<'a> {
-    Cached(ProviderQuota),
-    Join(Arc<QuotaFlight>),
-    Own(QuotaFlightOwner<'a>),
-}
-
-pub(in crate::ai_gateway) struct QuotaCache {
-    entries: HashMap<String, CachedQuota>,
-    flights: HashMap<QuotaSourceIdentity, Arc<QuotaFlight>>,
-}
-
-impl QuotaCache {
-    pub(in crate::ai_gateway) fn new() -> Self {
-        Self {
-            entries: HashMap::new(),
-            flights: HashMap::new(),
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(in crate::ai_gateway) fn get_fresh(
-        &self,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        force_refresh: bool,
-    ) -> Option<ProviderQuota> {
-        self.get_fresh_at(
-            super::current_proxy_generation(),
-            provider_id,
-            api_key,
-            base_url,
-            now_ms,
-            force_refresh,
-        )
-    }
-
-    fn get_fresh_at(
-        &self,
-        generation: u64,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        force_refresh: bool,
-    ) -> Option<ProviderQuota> {
-        if force_refresh {
-            return None;
-        }
-        self.entries.get(provider_id).and_then(|entry| {
-            (entry.generation == generation
-                && entry.api_key == api_key
-                && entry.base_url == base_url
-                && is_quota_cache_fresh(entry.cached_at_ms, now_ms))
-            .then(|| entry.snapshot.clone())
-        })
-    }
-
-    #[allow(dead_code)]
-    pub(in crate::ai_gateway) fn store(
-        &mut self,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        snapshot: ProviderQuota,
-    ) {
-        self.store_at(
-            super::current_proxy_generation(),
-            provider_id,
-            api_key,
-            base_url,
-            now_ms,
-            snapshot,
-        );
-    }
-
-    fn store_at(
-        &mut self,
-        generation: u64,
-        provider_id: &str,
-        api_key: &str,
-        base_url: &str,
-        now_ms: u64,
-        snapshot: ProviderQuota,
-    ) {
-        self.entries.insert(
-            provider_id.to_string(),
-            CachedQuota {
-                generation,
-                api_key: api_key.to_string(),
-                base_url: base_url.to_string(),
-                cached_at_ms: now_ms,
-                snapshot,
-            },
-        );
-    }
-}
+const QUOTA_SNAPSHOT_ERRORS: SnapshotErrors = SnapshotErrors {
+    cache_unavailable: "quota cache is unavailable",
+    cancelled: "quota lookup was cancelled",
+    ended_without_result: "quota lookup ended without a result",
+};
 
 pub(in crate::ai_gateway) async fn provider_quota_with<F, Fut>(
     config: &GatewayConfig,
@@ -349,86 +169,23 @@ where
         api_key,
         policy,
     } = resolve_quota_request(config, provider)?;
-    let generation = super::current_proxy_generation();
-    let identity = QuotaSourceIdentity {
-        provider_id: provider_id.to_string(),
-        api_key: api_key.clone(),
-        base_url: provider.base_url.clone(),
-        policy: quota_policy_identity(policy),
-        generation,
-    };
-
-    let start = {
-        let mut guard = cache
-            .lock()
-            .map_err(|_| "quota cache is unavailable".to_string())?;
-        if let Some(snapshot) = guard.get_fresh_at(
-            generation,
-            provider_id,
-            &api_key,
-            &provider.base_url,
-            now_ms,
+    fetch_snapshot(
+        cache,
+        SnapshotLookup {
+            provider_id: provider_id.to_string(),
+            api_key,
+            base_url: provider.base_url.clone(),
+            url,
+            policy: quota_policy_identity(policy),
+            generation: super::current_proxy_generation(),
             force_refresh,
-        ) {
-            QuotaStart::Cached(snapshot)
-        } else if let Some(flight) = guard.flights.get(&identity) {
-            QuotaStart::Join(Arc::clone(flight))
-        } else {
-            let (tx, keepalive) = watch::channel(None);
-            let flight = Arc::new(QuotaFlight {
-                tx,
-                _keepalive: keepalive,
-            });
-            guard
-                .flights
-                .insert(identity.clone(), Arc::clone(&flight));
-            QuotaStart::Own(QuotaFlightOwner {
-                cache,
-                identity: identity.clone(),
-                flight,
-            })
-        }
-    };
-
-    let owner = match start {
-        QuotaStart::Cached(snapshot) => return Ok(snapshot),
-        QuotaStart::Join(flight) => return wait_for_quota_flight(flight).await,
-        QuotaStart::Own(owner) => owner,
-    };
-
-    let result = match fetch(url, api_key.clone()).await {
-        Ok(body) => parse_provider_quota(&body),
-        Err(error) => Err(error),
-    };
-    let result = match result {
-        Ok(snapshot) => {
-            let stored = cache
-                .lock()
-                .map_err(|_| "quota cache is unavailable".to_string())
-                .map(|mut cache| {
-                    // A late result may settle its own callers, but it must
-                    // never replace a newer generation's cache entry.
-                    if super::current_proxy_generation() == generation {
-                        cache.store_at(
-                            generation,
-                            provider_id,
-                            &api_key,
-                            &provider.base_url,
-                            now_ms,
-                            snapshot.clone(),
-                        );
-                    }
-                });
-            match stored {
-                Ok(()) => Ok(snapshot),
-                Err(error) => Err(error),
-            }
-        }
-        Err(error) => Err(error),
-    };
-
-    owner.finish(result.clone());
-    result
+        },
+        QUOTA_SNAPSHOT_ERRORS,
+        now_ms,
+        fetch,
+        parse_provider_quota,
+    )
+    .await
 }
 
 static QUOTA_CACHE: OnceLock<Mutex<QuotaCache>> = OnceLock::new();
