@@ -53,6 +53,7 @@ mod deepseek_cache;
 mod zen_sidecar;
 mod proxy_switch;
 mod stream_idle_timeout;
+mod streaming_passthrough;
 
 fn make_temp_dir(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(

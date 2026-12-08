@@ -33,6 +33,49 @@ fn terminal_seen(
     }
 }
 
+/// The bytes to forward for one upstream chunk: a borrowed passthrough slice, or
+/// the owned fragments a converter produced for it. Borrowing the passthrough
+/// chunk keeps an unchanged SSE body copy-free.
+enum StreamOutput<'a> {
+    Passthrough(&'a [u8]),
+    Converted(Vec<Vec<u8>>),
+}
+
+impl StreamOutput<'_> {
+    /// Fragments in the order they must be written to the caller.
+    fn iter(&self) -> StreamOutputIter<'_> {
+        match self {
+            StreamOutput::Passthrough(bytes) => StreamOutputIter::Single(Some(*bytes)),
+            StreamOutput::Converted(items) => StreamOutputIter::Many(items.iter()),
+        }
+    }
+
+    /// Last byte of the last fragment, used to close an SSE event boundary.
+    fn last_byte(&self) -> Option<u8> {
+        match self {
+            StreamOutput::Passthrough(bytes) => bytes.last().copied(),
+            StreamOutput::Converted(items) => items.last().and_then(|item| item.last().copied()),
+        }
+    }
+}
+
+/// Fragments of one [`StreamOutput`], allocating for neither variant.
+enum StreamOutputIter<'a> {
+    Single(Option<&'a [u8]>),
+    Many(std::slice::Iter<'a, Vec<u8>>),
+}
+
+impl<'a> Iterator for StreamOutputIter<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        match self {
+            StreamOutputIter::Single(bytes) => bytes.take(),
+            StreamOutputIter::Many(items) => items.next().map(|item| item.as_slice()),
+        }
+    }
+}
+
 /// Try immediate fallback candidates, then bounded retries before downstream output.
 ///
 /// Switching is permitted only until the first byte is written to `writer`; once
@@ -121,12 +164,6 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
 ) -> Result<ForwardCapture, String> {
     let protocol = protocol_for_path(path);
     let mut failures: Vec<(String, String)> = Vec::new();
-    // The caller's own boolean `stream_options.include_usage` (Chat ingress
-    // only); a converted Chat stream honors it without injecting the upstream
-    // flag the caller never requested.
-    let include_usage = serde_json::from_slice::<Value>(body)
-        .ok()
-        .is_some_and(|value| include_usage_requested(&value));
     // Whether any candidate provider still has an enabled key (AC-006).
     let request_has_enabled_key = ordered
         .iter()
@@ -401,6 +438,12 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
             && !native_messages
             && is_conversion_path(path))
         .then(|| {
+            // The caller's own boolean `stream_options.include_usage` (Chat
+            // ingress only); a converted Chat stream honors it without
+            // injecting the upstream flag the caller never requested.
+            let include_usage = serde_json::from_slice::<Value>(body)
+                .ok()
+                .is_some_and(|value| include_usage_requested(&value));
             OpenAiSseConverter::new(
                 path,
                 upstream_protocol,
@@ -670,32 +713,32 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                     let mut stream_error: Option<String> = None;
                     let first_output = if let Some(converter) = converted_sse.as_mut() {
                         match converter.feed(&first) {
-                            Ok(output) => output,
+                            Ok(output) => StreamOutput::Converted(output),
                             Err(error) => {
                                 stream_error =
                                     Some(format!("stream failed after first byte: {error}"));
-                                Vec::new()
+                                StreamOutput::Converted(Vec::new())
                             }
                         }
                     } else if let Some(converter) = pool_sse.as_mut() {
                         match converter.feed(&first) {
-                            Ok(output) => output,
+                            Ok(output) => StreamOutput::Converted(output),
                             Err(error) => {
                                 stream_error =
                                     Some(format!("stream failed after first byte: {error}"));
-                                Vec::new()
+                                StreamOutput::Converted(Vec::new())
                             }
                         }
                     } else {
-                        vec![first.to_vec()]
+                        StreamOutput::Passthrough(&first)
                     };
                     if stream_error.is_none() {
                         if let Some(observer) = pool_tools.as_mut() {
-                            for output in &first_output {
+                            for output in first_output.iter() {
                                 observer.feed(output);
                             }
                         }
-                        for output in &first_output {
+                        for output in first_output.iter() {
                             if let Err(error) = writer.write_all(output).await {
                                 if terminal_seen(native_messages, &native_sse, &usage) {
                                     // The upstream already ended: the request is
@@ -713,9 +756,7 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                     // Last byte forwarded to the caller, used to complete the
                     // SSE event boundary before a mid-stream error fragment
                     // (REQ-005/AC-008).
-                    let mut last_forwarded = first_output
-                        .last()
-                        .and_then(|output| output.last().copied());
+                    let mut last_forwarded = first_output.last_byte();
                     if stream_error.is_none() && writer.flush().await.is_err() {
                         if !terminal_seen(native_messages, &native_sse, &usage) {
                             health.apply();
@@ -835,36 +876,36 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                                 }
                                 let output = if let Some(converter) = converted_sse.as_mut() {
                                     match converter.feed(&chunk) {
-                                        Ok(output) => output,
+                                        Ok(output) => StreamOutput::Converted(output),
                                         Err(error) => {
                                             stream_error = Some(format!(
                                                 "stream failed after first byte: {error}"
                                             ));
-                                            Vec::new()
+                                            StreamOutput::Converted(Vec::new())
                                         }
                                     }
                                 } else if let Some(converter) = pool_sse.as_mut() {
                                     match converter.feed(&chunk) {
-                                        Ok(output) => output,
+                                        Ok(output) => StreamOutput::Converted(output),
                                         Err(error) => {
                                             stream_error = Some(format!(
                                                 "stream failed after first byte: {error}"
                                             ));
-                                            Vec::new()
+                                            StreamOutput::Converted(Vec::new())
                                         }
                                     }
                                 } else {
-                                    vec![chunk.to_vec()]
+                                    StreamOutput::Passthrough(&chunk)
                                 };
                                 if stream_error.is_some() {
                                     continue;
                                 }
                                 if let Some(observer) = pool_tools.as_mut() {
-                                    for item in &output {
+                                    for item in output.iter() {
                                         observer.feed(item);
                                     }
                                 }
-                                for item in &output {
+                                for item in output.iter() {
                                     if writer.write_all(item).await.is_err() {
                                         if !terminal_seen(native_messages, &native_sse, &usage) {
                                             health.apply();
@@ -879,10 +920,7 @@ async fn attempt_streaming_inner<W: AsyncWrite + Unpin>(
                                         break;
                                     }
                                 }
-                                last_forwarded = output
-                                    .last()
-                                    .and_then(|item| item.last().copied())
-                                    .or(last_forwarded);
+                                last_forwarded = output.last_byte().or(last_forwarded);
                             }
                             Some(Err(error)) => {
                                 output_timing.finish_at(Instant::now());

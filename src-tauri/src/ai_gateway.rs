@@ -18,6 +18,7 @@ mod reasoning;
 mod reasoning_history;
 mod runtime_http;
 mod selection;
+mod snapshot_cache;
 mod storage;
 mod templates;
 #[cfg(test)]

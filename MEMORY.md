@@ -65,7 +65,7 @@ OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + Type
 - 流式中继以 65536 字节有界读取并立即转发当前可用字节，不等填满最小块并保留短尾块；下游断开即结束中继且不冷却、不切换，上游在响应头提交后读取失败只关闭下游，绝不再写第二个 JSON 响应体或重放。
 - 终端同步：OpenCode 只合并 `opencode.json` 的 `provider.gateway`，保留其他 provider 与既有顶层配置，同目录临时文件加原子替换并串行化。Codex 同步同理只写自有段。`/v1/models` 只按模型池、活跃服务商前缀与显式映射解析，过滤未启用与自动禁用项，未知模型不再广播。
 - 配置与迁移：`GatewayConfig` 携带 `schema_version`，`src-tauri/src/ai_gateway/migration.rs` 是永久、版本门控的迁移模块，也是旧文件名、旧标记与旧字段名的唯一所在；门控逐级执行且幂等，未来版本原样读取、不重写不降级。`write_config` 每次写入都应用价格裁剪并盖上当前版本，只为成功发布中真正被移除的服务商清理调度器条目。配置读取命中进程内缓存（路径加长度加 mtime），任何元数据变化即失效。理由见 [Gateway Migration Is Permanent and Version-Gated](.ai-workflow/notes/implemented/architecture/2026-09-24-version-gated-gateway-migration.md)。
-- 上游卡片：CommandCode 额度与 OpenCode Go 用量是各自独立的数据源与判定规则，都只用该服务商固定的源 key、15 秒超时、禁止重定向的传输，成功快照按服务商缓存五分钟，源 key 值或基础 URL 变更即失效，错误绝不含 key，只读且不写配置或用日志。
+- 上游卡片：CommandCode 额度与 OpenCode Go 用量是各自独立的数据源与判定规则，都只用该服务商固定的源 key、15 秒超时、禁止重定向的传输，成功快照按服务商缓存五分钟，源 key 值或基础 URL 变更即失效，错误绝不含 key，只读且不写配置或用日志；单飞缓存、精确源身份（服务商、固定源 key 值、base URL、有效策略与全局代理 generation）、generation 门控与取消语义由 `src-tauri/src/ai_gateway/snapshot_cache.rs` 的同一实现提供，两个上游服务商卡片共用：并发匹配的查询共享同一次在途抓取、强制刷新同样加入匹配的在途抓取而不重复请求，结算后条目移除，失败只交给当前加入者且不入缓存、取消的 owner 以错误结算其航班并只移除自己的条目，迟到的加入者仍能取得已发布结果；原始 Key 仅为缓存失效与在途合并判定留在进程内存，绝不持久化、记录日志、进入错误文本或返回字段。
 - 请求日志：每行记录入口协议，每个已完成上游尝试记录该尝试实际使用的上游协议，两列可空、幂等加列、不回填也绝不从配置或模型名推断；首字延迟与整次尝试平均 TPS 为可空列，历史行保持 null 且读取时按旧口径复投影，前端以总耗时、首字与 TPS 三行独立分档展示。
 - 云端覆盖：桌面端「同步 AI 网关到云端」整体覆盖远端 `ai_gateway` 段，云端自定义的 `auth`、请求体上限与冷却上限需在该操作后补回。
 
