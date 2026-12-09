@@ -34,22 +34,4 @@ python3 skills/onespace-clean/scripts/clean.py --yes
 
 ## 清空范围
 
-- `~/.config/onespace` - OneSpace 主配置目录
-- `~/.codex/skills` - Codex skills
-- `~/.codex/agents` - Codex agents
-- `~/.claude/skills` - Claude skills
-- `~/.claude/agents` - Claude agents
-- `~/.gemini/skills` - Gemini skills
-- `~/.gemini/agents` - Gemini agents
-- `~/.config/opencode/skills` - OpenCode skills
-- `~/.config/opencode/agents` - OpenCode agents
-
-## 资源
-
-### scripts/
-
-- `clean.py`：执行检查和清空操作的主脚本
-
-### references/
-
-- `cleanup-guide.md`：清空操作说明和恢复指南
+清空范围以 `scripts/clean.py` 的 `DIRECTORIES_TO_CLEAN` 为准。

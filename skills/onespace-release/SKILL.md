@@ -69,14 +69,3 @@ macOS 发布需要签名材料；缺失会导致 macOS 任务在任何构建之�
 ## 文件范围
 
 编辑发布相关字段前，先阅读 [references/release-files.md](references/release-files.md)。
-
-## 资源
-
-### scripts/
-
-- `release_tool.py`：读取版本、执行一致性校验、提升版本、推进 Beta 版本线、解析上一发布标签与 prerelease 分类、创建/推送附注标签。
-
-### references/
-
-- `release-files.md`：发布文件清单、tag 规范、发布前检查项。
-- `release-signing.md`：macOS 发布签名的引导、secret 配置、验证与回滚说明。

@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-根 `AGENTS.md` 只记录契约未定义的项目本地增量：包含 `npm run check:agent-docs` 在内的检查命令、由 `src/i18n.test.ts` 断言的中英键一致性约定，以及工具箱注册表约定。它把所有工作流规则指向 `.ai-workflow/AGENTS.md`，涵盖上下文加载、编码委派、worktree、阶段、按任务提交以及哪些评审轴运行。多余的根指令文件已不存在；`AGENTS.md` 与 `MEMORY.md` 不再引用它，而各宿主本身已把 agent 指向项目契约。
+根 `AGENTS.md` 只记录契约未定义的项目本地增量：检查命令以 `package.json` 为权威、后端使用 `cargo test`、中英键一致性约定，以及工具箱注册表约定。它把所有工作流规则指向 `.ai-workflow/AGENTS.md`，涵盖上下文加载、编码委派、worktree、阶段、按任务提交以及哪些评审轴运行。多余的根指令文件已不存在；`AGENTS.md` 与 `MEMORY.md` 不再引用它，而各宿主本身已把 agent 指向项目契约。
 
 `MEMORY.md` 只记录当前标准：没有交付叙述、没有提交引用、没有需求标识符，也不转录冗长的符号清单。原本存放标识符清单的位置，条目改为写明所属模块路径与检索命令。它只陈述一次：`src-tauri/src` 下的 Rust 源码不被导航定位器做符号索引，需要定位时用 `rg`。它是模块根的唯一记录权威，其四条模块根行必须与 `.ai-workflow/index/navigation.json` 双向一致，包括 `owner_role`。
 
