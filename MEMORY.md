@@ -1,12 +1,11 @@
 # Project memory
 
-OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + TypeScript），把 AI CLI 环境、原生终端会话、MCP、Skills/Subagents 与常用生产力工具收拢到一个窗口。本文件只记录当前标准（怎么做）；为什么这么做由 Agent Notes 承担，导航权威索引永远是 `.ai-workflow/index/navigation.json`，`.ai-workflow/index/navigation.md` 由它生成。
+OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + TypeScript），把 AI CLI 环境、原生终端会话、MCP、Skills/Subagents 与常用生产力工具收拢到一个窗口。本文件只记录当前标准（怎么做）；为什么这么做由 Agent Notes 承担。
 
 ## 技术栈与构建
 
 - 前端 React 19 + TypeScript + Vite 7 + Tailwind 3 + Radix UI + i18next；后端 Rust + Tauri 2（`src-tauri/`），插件保留 dialog / shell / process / updater / global-shortcut，updater 只留 Rust 插件注册与端点，前端经原生命令门面调用。前端命令封装集中在 `src/lib/*`，UI 组件不直接拼装命令字符串。
-- 构建：`npm run dev`、`npm run build`（`tsc -b && vite build`）、`npm run tauri dev`、`npm run tauri build`。
-- 检查：`npm run lint`（eslint）、`npm test`（vitest run）、`npm run check:cli-matrix`、`npm run check:agent-docs`；后端在 `src-tauri/` 下 `cargo test`。后端构建与测试默认 4 个 job、4 个测试线程，由 `.cargo/config.toml` 提供且可独立覆盖。
+- 构建与检查命令以 `package.json` scripts 为权威；后端在 `src-tauri/` 下 `cargo test`，默认 4 个 job、4 个测试线程由 `.cargo/config.toml` 提供且可独立覆盖。
 - 工具链基线 Node 26（`package.json` 的 `engines.node >= 26.0.0`、根 `.nvmrc` 与发布工作流一致）：Node 26 内置返回 `undefined` 的全局 `localStorage`/`sessionStorage` 访问器，jsdom 无法覆盖已存在的全局键，故 `src/test/setup.ts` 显式把 `globalThis.jsdom.window` 的 storage 装回全局；不支持更低版本。
 - macOS 本地开发签名：`src-tauri/.cargo/config.toml` 为两个 darwin target 配置 `scripts/dev-codesign-runner.sh`，只用本机自签名身份 `OneSpace Dev Signing`（`ONESPACE_DEV_SIGNING_IDENTITY` 可覆盖）以 identifier `com.onespace.desktop.dev` 重签 debug 二进制，使指定要求锚定证书而非每次构建的 cdhash，钥匙串授权因此跨重建保留；一次性初始化执行 `bash src-tauri/scripts/setup-dev-codesign.sh`，行为测试为 `dev_codesign.test.sh`。遇到授权提示绝不重新生成证书，新签名者会让已保存的授权全部失效。
 - profile 隔离：`config::is_dev_build()` 仅对 debug 非 test 构建为真；`config::app_dir_for` 让 dev 落 `~/.config/onespace-dev`，release 构建落 `~/.config/onespace`，单测编译默认落每线程临时沙箱，应用商店、网关配置与主密码、用量库、备份、消息、MCP 状态与 skills/subagents 缓存随 profile 落位。debug 启动在 CLI 前经 `config::seed_dev_gateway_files_on_start()` 播种：仅当 release 源存在且 dev 目标缺失时先复制 `.local_key`，再仅当 `ai_gateway.json` 缺失且两端 key 字节一致时复制；绝不覆盖、不复制用量库、不写 release 目录。每次启动（debug 与 release）都经 `app_runtime::run_app::cleanup_removed_ai_workspace_files()` 对已删除助手的两个功能自有文件做 best-effort 清理，not-found 忽略、其余失败记日志并在下次重试，绝不阻塞启动或触碰共享 MCP 列表。dev 无 config.json 时默认 local 存储，release 保持 macOS iCloud 默认。范围外仍共享 AI Environments 与 MCP 投影、`~/.agents/skills` 内容、显式选择的 iCloud/自定义路径以及 OS 级快捷键与托盘冲突。
@@ -17,7 +16,7 @@ OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + Type
 
 ## 模块根与职责
 
-本清单是模块根的唯一记录权威，必须与 `.ai-workflow/index/navigation.json` 双向一致；feature 的 `owner_role` 必须与所属模块根一致。
+本清单是模块根的唯一记录权威；feature 的 `owner_role` 必须与所属模块根一致。
 
 - `root` (owner `shared`)
 - `src` (owner `shared`)
@@ -26,7 +25,7 @@ OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + Type
 
 `docs` 承载用户手册、CLI/MCP/Skills 文档与设计报告，未登记为模块根。`src-tauri/src` 下的 Rust 源码不被导航定位器做符号索引，需要定位时用 `rg`。
 
-源码入口统一采用门面/容器结构：原路径继续存在并只做再导出、组合与内联测试接缝，`src/i18n/index.ts` 与 `src/lib/aiGateway/index.ts` 是目录门面；公共导入说明符、Tauri 命令名与注册、事件名与负载、持久化格式、schema 版本与 i18n 键值一律不变。新增实现文件不超过 1,200 行，唯一例外是 `src-tauri/src/ai_gateway/runtime_http/streaming.rs`（1,300 行，`attempt_streaming_inner` 逐字节搬移）。需要改逻辑、签名、条件、hook 顺序或契约时停止并报告，不在拆分中改写语义。理由见 [Source Modules Use Facades over Responsibility Submodules](.ai-workflow/notes/implemented/architecture/2026-10-27-source-module-split.md)。
+源码入口统一采用门面/容器结构：原路径继续存在并只做再导出、组合与内联测试接缝，`src/i18n/index.ts` 与 `src/lib/aiGateway/index.ts` 是目录门面；公共导入说明符、Tauri 命令名与注册、事件名与负载、持久化格式、schema 版本与 i18n 键值一律不变。需要改逻辑、签名、条件、hook 顺序或契约时停止并报告，不在拆分中改写语义。理由见 [Source Modules Use Facades over Responsibility Submodules](.ai-workflow/notes/implemented/architecture/2026-10-27-source-module-split.md)。
 
 ## 前端架构（`src/`）
 
@@ -39,10 +38,8 @@ OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + Type
   - `server-monitor`：`src/components/ServerMonitor/` 加 `src/lib/serverMonitor.ts`，理由见 [Server Monitor 决策记录](.ai-workflow/notes/implemented/feature/2026-10-26-server-monitor.md)，使用说明见 [docs/server-monitor.md](docs/server-monitor.md)。
   - `quick-sftp`：`src/components/QuickSftpTool.tsx`，见下节。
   - 其余工具（含 `ssl-certificate`、`uptime-monitor`、`webhook-catcher`、`url-inspector`、`realtime-playground`、`dns-inspector`、`jwt-inspector`、`curl-playground`）以 `src/toolbox/plugins/<id>.ts` 为入口。
-- 文案统一走 `src/i18n/index.ts`：目录入口按功能前缀合并 `src/i18n/locales/{en,zh}/` 的领域文件，中英键值逐键一致，新增界面文本必须同时提供中英文，`src/i18n.test.ts` 断言 en 与 zh 的键路径完全相等。运行时 bundle 是键集合的唯一权威，不再维护根目录键清单镜像。
 - 设置页 `src/components/settings/` 以 `MAIN_SETTINGS_CATEGORIES` 为唯一分类来源，按常规与系统、AI 与扩展生态、网络与连接、运维与自动化、数据与安全、资讯与订阅六类渲染，正文在 `sections/`；`resolveSettingsTab` 保留既有深链标识。共享基础组件在 `src/components/ui/`，Provider 在 `src/components/` 顶层。
-- 下拉选择器禁止直接渲染裸 `<select>`：`src/index.css` 用 `appearance: none` 加内联 SVG 箭头去平台默认样式，通用组件 `src/components/common/CustomSelect.tsx`（`SettingSelect.tsx` 是兼容代理）保留隐藏原生 select 以兼顾无障碍与测试，核心表单与对话框必须使用它。
-- 棘轮基线（只降不升）：`src` 下目前有 30 个文件仍含裸 `<select>`，9 个源文件仍超过 1,200 行；两者任何新增违反都被 `npm run check:agent-docs` 拒绝，修好一处后下调记录值是刻意动作。
+- 核心表单与对话框的下拉选择器使用 `src/components/common/CustomSelect.tsx`（`SettingSelect.tsx` 是兼容代理）；新增裸 `<select>` 由 `npm run check:agent-docs` 按基线拒绝。
 
 ## 后端架构（`src-tauri/src/`）
 
@@ -106,18 +103,4 @@ OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + Type
 
 - 只做必要改动并匹配现有风格；不引入未使用的抽象或依赖；新增库前先确认 `package.json` 与 `Cargo.toml` 已有该依赖。
 - 前端行为测试用 vitest 与 Testing Library 并与被测文件同目录；后端测试在对应域的 `tests.rs` 或 `tests/` 子目录。
-- 无新违规是硬规则：裸 `<select>` 与超过 1,200 行的源文件都按记录基线只降不升，`npm run check:agent-docs` 是这条规则的机器执行者。改文档后同时跑 `npm run check:agent-docs` 与 `ai-workflow context validate`，后者校验导航 JSON 与其生成视图一致。
-
-## 工作流约束
-
-- 请求先分类：意图清晰、有界的小改动或缺陷修复直接实现；新功能、有争议的需求、公共接口、持久化格式、跨模块或跨栈、迁移以及契约变更先 Planning，并保留双轴评审门。
-- Planning 逐条澄清业务影响问题并冻结 `spec.md` 与 `plan.md`；Plan-to-tasks 生成不可变任务文件与 `tasks/execution-order.yaml`；Coding 以 TDD 在项目内临时 worktree 实现。`implementation.yaml` 是唯一允许的运行记录，其余 run、event、checkpoint 与 lock 文件只能由执行命令写入，绝不由 agent 手写。
-- 拆分计划的执行顺序在拆分时冻结为 `tasks/execution-order.yaml`：覆盖每个任务恰好一次的并行阶段、依赖严格位于更早阶段、同阶段写范围不重叠。它是唯一调度：阶段按文件顺序执行，同阶段任务在单个 worktree 内并发并先写测试，每个任务的写范围经 Git Operator 逐个提交；缺失或非法即停止，没有串行回退，也不从依赖重算。
-- 完成实现后同一并行批次执行 Spec Review 与 Standards Review；只有未解决的阻塞项阻止合并，每个边界最多两轮修复与复检。架构、归属、公共符号、路径或工作流规则变化时，必须同步更新 `MEMORY.md` 与 `navigation.json` 并重新生成、校验 `navigation.md`。
-- 决策原因与生命周期只记录在 Agent Notes：`.ai-workflow/notes/`，格式与治理的唯一来源是 `.ai-workflow/notes/README.md`。每条 Note 都是英文正文、中文正文与一致性记录的三件套等权同体，配对经 `ai-workflow notes pairing --write` 记录，`ai-workflow notes validate` 校验。本文件记录当前标准（怎么做），与 Notes 不一致即为缺陷，须在同一变更内一起更新。
-
-## Project contract
-
-- 显式读取 `.ai-workflow/AGENTS.md`；其规则对整个项目与每个参与者生效，安装的角色文件不得覆盖它。
-- 保持本文件只含当前标准：替代某条陈述的变更必须在同一变更内把它改写为当前状态或删除，被取代的历史属于 Git 与 Agent Notes。
-- 导航 JSON 权威，Markdown 视图由其生成；Note 的格式、生命周期、取代与归档治理由 `.ai-workflow/notes/README.md` 承担。
+- 改文档后运行 `npm run check:agent-docs` 与 `ai-workflow context validate`，后者校验导航 JSON 与其生成视图一致；`check:agent-docs` 的基线只降不升。
