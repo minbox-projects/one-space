@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 605",
+    "verify": "npm run lint && tsc -b && npm run test && npm run check:agent-docs && npm run check:cli-matrix",
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",

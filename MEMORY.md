@@ -5,7 +5,8 @@ OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + Type
 ## 技术栈与构建
 
 - 前端 React 19 + TypeScript + Vite 7 + Tailwind 3 + Radix UI + i18next；后端 Rust + Tauri 2（`src-tauri/`），插件保留 dialog / shell / process / updater / global-shortcut，updater 只留 Rust 插件注册与端点，前端经原生命令门面调用。前端命令封装集中在 `src/lib/*`，UI 组件不直接拼装命令字符串。
-- 构建与检查命令以 `package.json` scripts 为权威；后端在 `src-tauri/` 下 `cargo test`，默认 4 个 job、4 个测试线程由 `.cargo/config.toml` 提供且可独立覆盖。
+- 构建与检查命令以 `package.json` scripts 为权威；`npm run verify` 串联前端全部检查，`lint` 用 `--max-warnings` 棘轮只降不升。
+- GitHub `verify` 工作流在 PR 运行同一组检查与 `cargo check`，夜间运行 `cargo test --lib`；后端测试默认 4 个 job、4 个测试线程由 `.cargo/config.toml` 提供且可独立覆盖。
 - 工具链基线 Node 26（`package.json` 的 `engines.node >= 26.0.0`、根 `.nvmrc` 与发布工作流一致）：Node 26 内置返回 `undefined` 的全局 `localStorage`/`sessionStorage` 访问器，jsdom 无法覆盖已存在的全局键，故 `src/test/setup.ts` 显式把 `globalThis.jsdom.window` 的 storage 装回全局；不支持更低版本。
 - macOS 本地开发签名：`src-tauri/.cargo/config.toml` 为两个 darwin target 配置 `scripts/dev-codesign-runner.sh`，只用本机自签名身份 `OneSpace Dev Signing`（`ONESPACE_DEV_SIGNING_IDENTITY` 可覆盖）以 identifier `com.onespace.desktop.dev` 重签 debug 二进制，使指定要求锚定证书而非每次构建的 cdhash，钥匙串授权因此跨重建保留；一次性初始化执行 `bash src-tauri/scripts/setup-dev-codesign.sh`，行为测试为 `dev_codesign.test.sh`。遇到授权提示绝不重新生成证书，新签名者会让已保存的授权全部失效。
 - profile 隔离：`config::is_dev_build()` 仅对 debug 非 test 构建为真；`config::app_dir_for` 让 dev 落 `~/.config/onespace-dev`，release 构建落 `~/.config/onespace`，单测编译默认落每线程临时沙箱，应用商店、网关配置与主密码、用量库、备份、消息、MCP 状态与 skills/subagents 缓存随 profile 落位。debug 启动在 CLI 前经 `config::seed_dev_gateway_files_on_start()` 播种：仅当 release 源存在且 dev 目标缺失时先复制 `.local_key`，再仅当 `ai_gateway.json` 缺失且两端 key 字节一致时复制；绝不覆盖、不复制用量库、不写 release 目录。每次启动（debug 与 release）都经 `app_runtime::run_app::cleanup_removed_ai_workspace_files()` 对已删除助手的两个功能自有文件做 best-effort 清理，not-found 忽略、其余失败记日志并在下次重试，绝不阻塞启动或触碰共享 MCP 列表。dev 无 config.json 时默认 local 存储，release 保持 macOS iCloud 默认。范围外仍共享 AI Environments 与 MCP 投影、`~/.agents/skills` 内容、显式选择的 iCloud/自定义路径以及 OS 级快捷键与托盘冲突。
