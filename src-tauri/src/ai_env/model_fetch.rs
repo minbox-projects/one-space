@@ -40,10 +40,9 @@ pub async fn service_provider_fetch_models(
 
     let tool = obj.get("tool").and_then(|v| v.as_str()).unwrap_or("");
 
-    let default_api_format = if tool == "claude" {
-        "anthropic_messages"
-    } else {
-        "open_ai_chat"
+    let default_api_format = match crate::tool::Tool::parse(tool) {
+        crate::tool::Tool::Claude => "anthropic_messages",
+        _ => "open_ai_chat",
     };
 
     let api_format = obj

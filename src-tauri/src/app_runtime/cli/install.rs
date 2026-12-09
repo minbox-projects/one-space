@@ -1,3 +1,4 @@
+use crate::tool::Tool;
 use std::fs::{self, File};
 use std::io::Write;
 
@@ -175,7 +176,7 @@ if [ "$1" == "resume" ]; then
 fi
 
 # --- Claude Profile Management ---
-if [ "$1" == "claude" ]; then
+if [ "$1" == "{claude_id}" ]; then
     if [ -z "$2" ] || [ "$2" == "--help" ] || [ "$2" == "-h" ]; then
         cat <<'EOF'
 Usage:
@@ -288,6 +289,7 @@ fi
 shift
 exec "$APP_BIN" __onespace_cli_create_session "$@"
 "#,
-        format!("'{}'", app_bin.replace('\'', "'\\''"))
+        format!("'{}'", app_bin.replace('\'', "'\\''")),
+        claude_id = Tool::Claude.id(),
     )
 }
