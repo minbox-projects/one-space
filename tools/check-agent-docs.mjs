@@ -13,8 +13,9 @@
 // <root>/tools/agent-docs-baseline.json.
 //
 // Baselines are ratchets: `raw_select` and `long_files` list paths that are
-// already known to violate, so only new violations fail. Entries whose files
-// are gone or clean are not violations.
+// already known to violate, and `tool_literal` maps a path to its known
+// duplicate-site count, so only new violations or new sites in a listed file
+// fail. Entries whose files are gone or clean are not violations.
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -31,6 +32,7 @@ export const RULES = [
   "module-roots",
   "key-manifest",
   "raw-select",
+  "tool-literal",
   "line-count",
 ];
 
@@ -41,6 +43,15 @@ const MEMORY_LIMIT_BYTES = 80_000;
 const BULLET_FRAGMENT_LIMIT = 10;
 const LINE_LIMIT = 1_200;
 const RAW_SELECT_EXEMPT = new Set(["src/components/common/CustomSelect.tsx"]);
+// The tool identity module owns the four known IDs and their capabilities, so
+// it is the one source file where those literals are the definition rather than
+// a duplicated branch.
+const TOOL_LITERAL_EXEMPT = new Set(["src-tauri/src/tool.rs"]);
+const TOOL_IDS = ["codex", "claude", "opencode", "antigravity"];
+const TOOL_LITERAL_SCOPES = [
+  ["src", [".ts", ".tsx"]],
+  ["src-tauri/src", [".rs"]],
+];
 // [directory, extensions] for the tracked source scopes.
 const LINE_SCOPES = [
   ["src", [".ts", ".tsx"]],
@@ -272,6 +283,53 @@ function checkRawSelect(root, baseline) {
     .map((relative) => `${relative}: raw-select not in baseline`);
 }
 
+// Per-file count of two duplication shapes: a comparison against a known tool
+// ID and an array literal listing all four known IDs. The identity module is
+// the only authority for both.
+export function countToolLiteralSites(text) {
+  let count = 0;
+  const comparison = /(?:===|!==|==|!=)\s*["'](codex|claude|opencode|antigravity)["']|["'](codex|claude|opencode|antigravity)["']\s*(?:===|!==|==|!=)/g;
+  count += (text.match(comparison) ?? []).length;
+  for (const array of text.match(/\[[^\[\]]*\]/g) ?? []) {
+    const present = TOOL_IDS.filter((id) => array.includes(`"${id}"`) || array.includes(`'${id}'`));
+    if (present.length === TOOL_IDS.length) count += 1;
+  }
+  return count;
+}
+
+export function findToolLiteralFiles(root) {
+  const found = {};
+  for (const [directory, extensions] of TOOL_LITERAL_SCOPES) {
+    const accept = (relative) => {
+      const name = path.posix.basename(relative);
+      if (isExcludedName(name) || inTestsDirectory(relative)) return false;
+      if (TOOL_LITERAL_EXEMPT.has(relative)) return false;
+      return extensions.some((extension) => relative.endsWith(extension));
+    };
+    for (const relative of listFiles(root, directory, accept)) {
+      const text = readFileText(root, relative);
+      if (text === null) continue;
+      const count = countToolLiteralSites(text);
+      if (count > 0) found[relative] = count;
+    }
+  }
+  return found;
+}
+
+function checkToolLiteral(root, baseline) {
+  const allowed =
+    baseline && typeof baseline.tool_literal === "object" && baseline.tool_literal !== null
+      ? baseline.tool_literal
+      : {};
+  return Object.entries(findToolLiteralFiles(root))
+    .filter(([relative, count]) => count > (Number.isInteger(allowed[relative]) ? allowed[relative] : 0))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(
+      ([relative, count]) =>
+        `${relative}: tool-literal ${count} site(s) exceed baseline; read capabilities through Tool::parse`,
+    );
+}
+
 function inTestsDirectory(relative) {
   return relative.split("/").slice(0, -1).includes("tests");
 }
@@ -312,6 +370,7 @@ export function checkAll(root, baseline = {}) {
     ["module-roots", checkModuleRoots(root)],
     ["key-manifest", checkKeyManifests(root)],
     ["raw-select", checkRawSelect(root, baseline)],
+    ["tool-literal", checkToolLiteral(root, baseline)],
     ["line-count", checkLineCount(root, baseline)],
   ].map(([name, violations]) => ({ name, violations }));
 }
