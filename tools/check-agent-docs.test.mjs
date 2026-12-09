@@ -15,6 +15,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { findToolLiteralFiles } from "./check-agent-docs.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "check-agent-docs.mjs");
@@ -236,6 +237,23 @@ test("tool-literal ignores three-of-four lists, tests and the identity module", 
   });
   const r = run(["--root", root]);
   assert.equal(r.status, 0, output(r));
+});
+
+test("findToolLiteralFiles skips test-file names but keeps product files", () => {
+  const comparison = 'fn near(tool: &str) -> bool { tool == "claude" }\n';
+  const root = makeFixture({
+    files: {
+      "src-tauri/src/feature/dispatch_tests.rs": comparison,
+      "src-tauri/src/feature/dispatch_test.rs": comparison,
+      "src-tauri/src/feature/dispatch.rs": comparison,
+      "src/banner.ts": 'export const TOOLS = ["codex", "claude", "opencode", "antigravity"];\n',
+    },
+  });
+  const found = findToolLiteralFiles(root);
+  assert.equal(found["src-tauri/src/feature/dispatch_tests.rs"], undefined);
+  assert.equal(found["src-tauri/src/feature/dispatch_test.rs"], undefined);
+  assert.equal(found["src-tauri/src/feature/dispatch.rs"], 1);
+  assert.equal(found["src/banner.ts"], 1);
 });
 
 test("tool-literal ratchets per file: baseline count passes, an extra site fails", () => {

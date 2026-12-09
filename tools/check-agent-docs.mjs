@@ -72,7 +72,12 @@ function readFileText(root, relative) {
 }
 
 export function isExcludedName(name) {
-  return name.includes(".test.") || name === "tests.rs";
+  return (
+    name.includes(".test.") ||
+    name === "tests.rs" ||
+    name.endsWith("_tests.rs") ||
+    name.endsWith("_test.rs")
+  );
 }
 
 // Recursive, symlink- and node_modules-skipping file walk. Paths stay relative
