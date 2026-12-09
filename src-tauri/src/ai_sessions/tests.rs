@@ -1884,6 +1884,13 @@ fn usage_cache_hit_rate_reads_wire_semantics_per_tool_without_changing_totals() 
     );
     assert_eq!(codex.summary.cache_tokens + claude.summary.cache_tokens, 160);
     assert_eq!(codex.summary.calls + claude.summary.calls, 2);
+    assert_eq!(codex.summary.output_tokens + claude.summary.output_tokens, 50);
+    assert_eq!(codex.summary.sessions + claude.summary.sessions, 2);
+    assert_eq!(
+        codex.peak_day.map(|day| day.total_tokens).unwrap_or_default()
+            + claude.peak_day.map(|day| day.total_tokens).unwrap_or_default(),
+        250
+    );
 }
 
 #[test]

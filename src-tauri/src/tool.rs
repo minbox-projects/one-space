@@ -7,6 +7,8 @@ pub(crate) enum Tool {
 }
 
 pub(crate) struct ToolCapabilities {
+    /// Codex reports cached input inside `input_tokens`, so its denominator is
+    /// the reported input. Every other source reports cache reads separately.
     pub(crate) input_tokens_include_cache: bool,
 }
 
@@ -32,8 +34,12 @@ impl Tool {
     }
 
     pub(crate) fn capabilities(&self) -> ToolCapabilities {
+        let input_tokens_include_cache = match self {
+            Self::Codex => true,
+            Self::Claude | Self::OpenCode | Self::Antigravity | Self::Unknown(_) => false,
+        };
         ToolCapabilities {
-            input_tokens_include_cache: matches!(self, Self::Codex),
+            input_tokens_include_cache,
         }
     }
 }
