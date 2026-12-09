@@ -13,6 +13,7 @@ use crate::subagents::{
     CatalogSubagentDetail, CatalogSubagentKeyInput, ReloadPreview, RepoSubagentKeyInput,
     SubagentDetail, SubagentKeyInput, INSTALL_SCOPE_GLOBAL, INSTALL_SCOPE_PROJECT,
 };
+use crate::tool::Tool;
 use std::fs;
 use std::path::PathBuf;
 
@@ -24,6 +25,7 @@ pub async fn subagents_uninstall(
     let uninstall_scope = normalize_install_scope(input.scope.as_deref());
     let uninstall_project_root =
         normalize_project_root_for_scope(&uninstall_scope, input.project_root.as_deref())?;
+    let tool = Tool::parse(&input.model);
     let dedupe_key = format!(
         "uninstall:{}:{}:{}:{}",
         input.model,
@@ -69,7 +71,7 @@ pub async fn subagents_uninstall(
                 let _ = fs::remove_dir_all(&compat_path);
             }
         }
-        if input.model == "codex" && uninstall_scope == INSTALL_SCOPE_PROJECT {
+        if matches!(tool, Tool::Codex) && uninstall_scope == INSTALL_SCOPE_PROJECT {
             if let Some(project_root) = uninstall_project_root.as_deref() {
                 let _ = remove_codex_project_agent_entry(project_root, &dir_name);
             }

@@ -1,4 +1,5 @@
 use crate::app_store;
+use crate::tool::Tool;
 
 pub(in crate::app_runtime) const INTERNAL_CLI_RESOLVE_SESSION_COMMAND: &str =
     "__onespace_cli_resolve_session";
@@ -110,7 +111,7 @@ pub(in crate::app_runtime) fn handle_internal_cli_command() -> bool {
                 }
             };
             let profile_id = match state.providers.iter().find(|provider| {
-                provider.tool == "claude"
+                matches!(Tool::parse(&provider.tool), Tool::Claude)
                     && (provider.id == query
                         || provider.name == query
                         || provider.code.as_deref() == Some(query.as_str()))
@@ -138,7 +139,7 @@ pub(in crate::app_runtime) fn handle_internal_cli_command() -> bool {
                 }
             };
             let provider = state.providers.iter().find(|provider| {
-                provider.tool == "claude"
+                matches!(Tool::parse(&provider.tool), Tool::Claude)
                     && (provider.id == query
                         || provider.name == query
                         || provider.code.as_deref() == Some(query.as_str()))
@@ -174,7 +175,7 @@ pub(in crate::app_runtime) fn handle_internal_cli_command() -> bool {
             for provider in state
                 .providers
                 .iter()
-                .filter(|provider| provider.tool == "claude")
+                .filter(|provider| matches!(Tool::parse(&provider.tool), Tool::Claude))
             {
                 let default_mark = if state.active.get("claude") == Some(&provider.id) {
                     " [default]"

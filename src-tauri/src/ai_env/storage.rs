@@ -1,4 +1,5 @@
 use super::{AiProvider, AiProvidersState};
+use crate::tool::Tool;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -394,7 +395,7 @@ pub fn get_ai_providers() -> Result<AiProvidersState, String> {
                                 .providers
                                 .iter()
                                 .find(|provider| {
-                                    provider.tool == "opencode"
+                                    matches!(Tool::parse(&provider.tool), Tool::OpenCode)
                                         && provider.provider_key.as_deref() == Some(id.as_str())
                                 })
                                 .map(|provider| provider.id.clone())
@@ -411,7 +412,7 @@ pub fn get_ai_providers() -> Result<AiProvidersState, String> {
                             // 如果 onespace 已经有了，更新它并标记为 is_enabled
                             let mut found = false;
                             for p_existing in state.providers.iter_mut() {
-                                if p_existing.tool == "opencode"
+                                if matches!(Tool::parse(&p_existing.tool), Tool::OpenCode)
                                     && p_existing.provider_key.as_deref()
                                         == Some(provider_key.as_str())
                                 {
@@ -495,12 +496,15 @@ pub fn get_ai_providers() -> Result<AiProvidersState, String> {
 
     // 标记 onespace 中存在但 opencode.json 中不存在的为 is_enabled: false
     for p in state.providers.iter_mut() {
-        if p.tool == "opencode" {
+        if matches!(Tool::parse(&p.tool), Tool::OpenCode) {
             p.is_enabled = Some(opencode_ids_in_json.contains(&p.id));
         }
     }
 
-    let opencode_has_providers = state.providers.iter().any(|p| p.tool == "opencode");
+    let opencode_has_providers = state
+        .providers
+        .iter()
+        .any(|p| matches!(Tool::parse(&p.tool), Tool::OpenCode));
 
     if !opencode_has_providers {
         state.providers.push(AiProvider {

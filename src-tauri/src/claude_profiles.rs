@@ -1,5 +1,6 @@
 use crate::app_store::{ServiceProviderRecord, ServiceProvidersState};
 use crate::config;
+use crate::tool::Tool;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::fs;
@@ -405,7 +406,7 @@ pub(crate) fn resolve_claude_profile_sp(
         .providers
         .iter()
         .find(|p| {
-            p.tool == "claude"
+            matches!(Tool::parse(&p.tool), Tool::Claude)
                 && (p.id == query || p.name == query || p.code.as_deref() == Some(query))
         })
         .cloned()
@@ -419,7 +420,7 @@ pub(crate) fn list_claude_profiles_sp(state: &ServiceProvidersState) -> Vec<Clau
     state
         .providers
         .iter()
-        .filter(|p| p.tool == "claude")
+        .filter(|p| matches!(Tool::parse(&p.tool), Tool::Claude))
         .map(|p| {
             let dir_name = resolve_claude_dir_name_sp(p);
             let config_dir = profiles_dir

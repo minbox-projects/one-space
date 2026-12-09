@@ -8,6 +8,10 @@ pub(crate) enum Tool {
     Unknown(String),
 }
 
+/// Every supported CLI id, in the canonical display order used by usage
+/// reports.
+pub(crate) const KNOWN_IDS: [&str; 4] = ["claude", "codex", "antigravity", "opencode"];
+
 pub(crate) struct ToolCapabilities {
     /// Codex reports cached input inside `input_tokens`, so its denominator is
     /// the reported input. Every other source reports cache reads separately.

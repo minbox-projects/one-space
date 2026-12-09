@@ -8,6 +8,7 @@ use crate::ai_gateway::reasoning::pool_reasoning_catalog;
 use crate::ai_gateway::{
     ClaudeModelSelection, GatewayConfig, GatewayUpstreamProvider, ModelPool, UpstreamProtocol,
 };
+use crate::tool::Tool;
 use serde_json::{json, Map, Value};
 
 /// npm override for an opencode model the gateway can serve only through the
@@ -84,191 +85,194 @@ pub(super) fn build_gateway_provider_with_pools(
     object.insert("base_url".to_string(), Value::String(base_url.to_string()));
     object.insert("api_key".to_string(), Value::String(api_key.to_string()));
 
-    if tool == "opencode" {
-        object.insert(
-            "provider_key".to_string(),
-            Value::String(profile.provider_key().to_string()),
-        );
-        tool_config.insert(
-            "npm".to_string(),
-            Value::String("@ai-sdk/openai-compatible".to_string()),
-        );
-        let mut options = Map::new();
-        options.insert("baseURL".to_string(), Value::String(base_url.to_string()));
-        options.insert("apiKey".to_string(), Value::String(api_key.to_string()));
-        tool_config.insert("options".to_string(), Value::Object(options));
+    match Tool::parse(&tool) {
+        Tool::OpenCode => {
+            object.insert(
+                "provider_key".to_string(),
+                Value::String(profile.provider_key().to_string()),
+            );
+            tool_config.insert(
+                "npm".to_string(),
+                Value::String("@ai-sdk/openai-compatible".to_string()),
+            );
+            let mut options = Map::new();
+            options.insert("baseURL".to_string(), Value::String(base_url.to_string()));
+            options.insert("apiKey".to_string(), Value::String(api_key.to_string()));
+            tool_config.insert("options".to_string(), Value::Object(options));
 
-        let mut models = Map::new();
-        // A gateway contributes rows only while it is user-enabled, and a row
-        // only while it is user-enabled and not auto-disabled: the provider-level
-        // legacy `auto_disabled` field never filters.
-        for gateway in gateways.iter().filter(|gateway| gateway.enabled) {
-            for mapping in gateway
-                .mappings
-                .iter()
-                .filter(|mapping| mapping.enabled && !mapping.auto_disabled)
-            {
-                let Some(local_model) = non_empty(Some(mapping.local_model.as_str())) else {
+            let mut models = Map::new();
+            // A gateway contributes rows only while it is user-enabled, and a row
+            // only while it is user-enabled and not auto-disabled: the provider-level
+            // legacy `auto_disabled` field never filters.
+            for gateway in gateways.iter().filter(|gateway| gateway.enabled) {
+                for mapping in gateway
+                    .mappings
+                    .iter()
+                    .filter(|mapping| mapping.enabled && !mapping.auto_disabled)
+                {
+                    let Some(local_model) = non_empty(Some(mapping.local_model.as_str())) else {
+                        continue;
+                    };
+                    if models.contains_key(&local_model) {
+                        continue;
+                    }
+                    // Per-local-model servability across every enabled gateway: a
+                    // model the gateway can serve over Chat or Anthropic Messages
+                    // keeps opencode's existing Chat adapter (the Chat entry
+                    // converts for an Anthropic upstream), so only a genuinely
+                    // Responses-only model gets the `@ai-sdk/openai` npm override.
+                    let chat_servable = gateway_protocol_servable(
+                        gateways,
+                        &local_model,
+                        UpstreamProtocol::ChatCompletions,
+                    );
+                    let responses_servable =
+                        gateway_protocol_servable(gateways, &local_model, UpstreamProtocol::Responses);
+                    let anthropic_servable = gateway_protocol_servable(
+                        gateways,
+                        &local_model,
+                        UpstreamProtocol::AnthropicMessages,
+                    );
+                    let name = non_empty(mapping.display_name.as_deref())
+                        .or_else(|| non_empty(Some(mapping.upstream_model.as_str())))
+                        .unwrap_or_default();
+                    let mut model = Map::new();
+                    model.insert("name".to_string(), Value::String(name));
+
+                    // OpenCode exposes a reasoning model's selectable strengths as
+                    // model variants. Carry the mapping's configured levels so the
+                    // tool offers exactly the gateway's tiers instead of falling
+                    // back to its own catalog/built-in guess for the model id.
+                    let mut variants = Map::new();
+                    for effort in &mapping.reasoning_efforts {
+                        let Some(effort) = non_empty(Some(effort.as_str())) else {
+                            continue;
+                        };
+                        if variants.contains_key(&effort) {
+                            continue;
+                        }
+                        let mut variant = Map::new();
+                        variant.insert("reasoningEffort".to_string(), Value::String(effort.clone()));
+                        variants.insert(effort, Value::Object(variant));
+                    }
+                    if !variants.is_empty() {
+                        model.insert("reasoning".to_string(), Value::Bool(true));
+                        model.insert("variants".to_string(), Value::Object(variants));
+                    }
+
+                    if !chat_servable && !anthropic_servable && responses_servable {
+                        let mut provider = Map::new();
+                        provider.insert(
+                            "npm".to_string(),
+                            Value::String(OPENCODE_RESPONSES_NPM.to_string()),
+                        );
+                        model.insert("provider".to_string(), Value::Object(provider));
+                    }
+
+                    if let Some(limit) = opencode_model_limit(gateways, pools, &local_model) {
+                        model.insert("limit".to_string(), limit);
+                    }
+
+                    models.insert(local_model, Value::Object(model));
+                }
+            }
+            // Every enabled configured pool contributes its public alias exactly
+            // once as a Chat-compatible row. The row publishes the pool's static
+            // reasoning capability: canonical variants (the preference as both the
+            // variant name and `reasoningEffort`) plus the same support/default/
+            // coverage metadata as discovery. A pool never borrows a source model's
+            // reasoning variants, never exposes a native mapped value, is never given
+            // the Responses npm override, and fabricates no price/credential field. An
+            // unmapped legacy pool keeps no `variants`. A disabled
+            // pool is never exposed.
+            for pool in pools.iter().filter(|pool| pool.enabled) {
+                let Some(local_model) = non_empty(Some(pool.model.as_str())) else {
                     continue;
                 };
                 if models.contains_key(&local_model) {
                     continue;
                 }
-                // Per-local-model servability across every enabled gateway: a
-                // model the gateway can serve over Chat or Anthropic Messages
-                // keeps opencode's existing Chat adapter (the Chat entry
-                // converts for an Anthropic upstream), so only a genuinely
-                // Responses-only model gets the `@ai-sdk/openai` npm override.
-                let chat_servable = gateway_protocol_servable(
-                    gateways,
-                    &local_model,
-                    UpstreamProtocol::ChatCompletions,
-                );
-                let responses_servable =
-                    gateway_protocol_servable(gateways, &local_model, UpstreamProtocol::Responses);
-                let anthropic_servable = gateway_protocol_servable(
-                    gateways,
-                    &local_model,
-                    UpstreamProtocol::AnthropicMessages,
-                );
-                let name = non_empty(mapping.display_name.as_deref())
-                    .or_else(|| non_empty(Some(mapping.upstream_model.as_str())))
-                    .unwrap_or_default();
+                let name = non_empty(Some(pool.name.as_str())).unwrap_or_else(|| local_model.clone());
+                let catalog = pool_reasoning_catalog(gateways, pool);
                 let mut model = Map::new();
                 model.insert("name".to_string(), Value::String(name));
-
-                // OpenCode exposes a reasoning model's selectable strengths as
-                // model variants. Carry the mapping's configured levels so the
-                // tool offers exactly the gateway's tiers instead of falling
-                // back to its own catalog/built-in guess for the model id.
-                let mut variants = Map::new();
-                for effort in &mapping.reasoning_efforts {
-                    let Some(effort) = non_empty(Some(effort.as_str())) else {
-                        continue;
-                    };
-                    if variants.contains_key(&effort) {
-                        continue;
+                // `interleaved` keeps historical reasoning replayable through the
+                // gateway's Chat adapter for every enabled pool row, including a pool
+                // that declares no selectable effort. It does not declare effort
+                // support or infer any upstream capability.
+                let mut interleaved = Map::new();
+                interleaved.insert(
+                    "field".to_string(),
+                    Value::String("reasoning_content".to_string()),
+                );
+                model.insert("interleaved".to_string(), Value::Object(interleaved));
+                if !catalog.reasoning_efforts.is_empty() {
+                    let mut variants = Map::new();
+                    for effort in &catalog.reasoning_efforts {
+                        let mut variant = Map::new();
+                        variant.insert("reasoningEffort".to_string(), Value::String(effort.clone()));
+                        variants.insert(effort.clone(), Value::Object(variant));
                     }
-                    let mut variant = Map::new();
-                    variant.insert("reasoningEffort".to_string(), Value::String(effort.clone()));
-                    variants.insert(effort, Value::Object(variant));
-                }
-                if !variants.is_empty() {
                     model.insert("reasoning".to_string(), Value::Bool(true));
                     model.insert("variants".to_string(), Value::Object(variants));
                 }
-
-                if !chat_servable && !anthropic_servable && responses_servable {
-                    let mut provider = Map::new();
-                    provider.insert(
-                        "npm".to_string(),
-                        Value::String(OPENCODE_RESPONSES_NPM.to_string()),
-                    );
-                    model.insert("provider".to_string(), Value::Object(provider));
-                }
-
+                model.insert(
+                    "reasoning_efforts".to_string(),
+                    Value::Array(
+                        catalog
+                            .reasoning_efforts
+                            .iter()
+                            .map(|effort| Value::String(effort.clone()))
+                            .collect(),
+                    ),
+                );
+                model.insert(
+                    "default_reasoning_effort".to_string(),
+                    Value::String(catalog.default_reasoning_effort),
+                );
+                model.insert(
+                    "reasoning_coverage".to_string(),
+                    Value::Array(
+                        catalog
+                            .reasoning_coverage
+                            .iter()
+                            .map(|row| {
+                                json!({
+                                    "effort": row.effort,
+                                    "mapped_candidates": row.mapped_candidates,
+                                    "total_candidates": row.total_candidates,
+                                })
+                            })
+                            .collect(),
+                    ),
+                );
                 if let Some(limit) = opencode_model_limit(gateways, pools, &local_model) {
                     model.insert("limit".to_string(), limit);
                 }
-
                 models.insert(local_model, Value::Object(model));
             }
+            tool_config.insert("models".to_string(), Value::Object(models));
         }
-        // Every enabled configured pool contributes its public alias exactly
-        // once as a Chat-compatible row. The row publishes the pool's static
-        // reasoning capability: canonical variants (the preference as both the
-        // variant name and `reasoningEffort`) plus the same support/default/
-        // coverage metadata as discovery. A pool never borrows a source model's
-        // reasoning variants, never exposes a native mapped value, is never given
-        // the Responses npm override, and fabricates no price/credential field. An
-        // unmapped legacy pool keeps no `variants`. A disabled
-        // pool is never exposed.
-        for pool in pools.iter().filter(|pool| pool.enabled) {
-            let Some(local_model) = non_empty(Some(pool.model.as_str())) else {
-                continue;
-            };
-            if models.contains_key(&local_model) {
-                continue;
+        _ => {
+            tool_config.insert("wire_api".to_string(), Value::String("chat".to_string()));
+            let model = select_codex_model(gateways, pools, previous_model);
+            if let Some(model) = model {
+                let context = resolve_public_context_window_from(
+                    gateways,
+                    pools,
+                    &model,
+                    UpstreamProtocol::ChatCompletions,
+                );
+                tool_config.insert(
+                    "model_context_window".to_string(),
+                    context.map_or(Value::Null, |value| json!(value)),
+                );
+                object.insert("model".to_string(), Value::String(model));
+            } else {
+                // The managed scalar always travels so a merged canonical record can
+                // clear a value left by a previously selected model.
+                tool_config.insert("model_context_window".to_string(), Value::Null);
             }
-            let name = non_empty(Some(pool.name.as_str())).unwrap_or_else(|| local_model.clone());
-            let catalog = pool_reasoning_catalog(gateways, pool);
-            let mut model = Map::new();
-            model.insert("name".to_string(), Value::String(name));
-            // `interleaved` keeps historical reasoning replayable through the
-            // gateway's Chat adapter for every enabled pool row, including a pool
-            // that declares no selectable effort. It does not declare effort
-            // support or infer any upstream capability.
-            let mut interleaved = Map::new();
-            interleaved.insert(
-                "field".to_string(),
-                Value::String("reasoning_content".to_string()),
-            );
-            model.insert("interleaved".to_string(), Value::Object(interleaved));
-            if !catalog.reasoning_efforts.is_empty() {
-                let mut variants = Map::new();
-                for effort in &catalog.reasoning_efforts {
-                    let mut variant = Map::new();
-                    variant.insert("reasoningEffort".to_string(), Value::String(effort.clone()));
-                    variants.insert(effort.clone(), Value::Object(variant));
-                }
-                model.insert("reasoning".to_string(), Value::Bool(true));
-                model.insert("variants".to_string(), Value::Object(variants));
-            }
-            model.insert(
-                "reasoning_efforts".to_string(),
-                Value::Array(
-                    catalog
-                        .reasoning_efforts
-                        .iter()
-                        .map(|effort| Value::String(effort.clone()))
-                        .collect(),
-                ),
-            );
-            model.insert(
-                "default_reasoning_effort".to_string(),
-                Value::String(catalog.default_reasoning_effort),
-            );
-            model.insert(
-                "reasoning_coverage".to_string(),
-                Value::Array(
-                    catalog
-                        .reasoning_coverage
-                        .iter()
-                        .map(|row| {
-                            json!({
-                                "effort": row.effort,
-                                "mapped_candidates": row.mapped_candidates,
-                                "total_candidates": row.total_candidates,
-                            })
-                        })
-                        .collect(),
-                ),
-            );
-            if let Some(limit) = opencode_model_limit(gateways, pools, &local_model) {
-                model.insert("limit".to_string(), limit);
-            }
-            models.insert(local_model, Value::Object(model));
-        }
-        tool_config.insert("models".to_string(), Value::Object(models));
-    } else {
-        tool_config.insert("wire_api".to_string(), Value::String("chat".to_string()));
-        let model = select_codex_model(gateways, pools, previous_model);
-        if let Some(model) = model {
-            let context = resolve_public_context_window_from(
-                gateways,
-                pools,
-                &model,
-                UpstreamProtocol::ChatCompletions,
-            );
-            tool_config.insert(
-                "model_context_window".to_string(),
-                context.map_or(Value::Null, |value| json!(value)),
-            );
-            object.insert("model".to_string(), Value::String(model));
-        } else {
-            // The managed scalar always travels so a merged canonical record can
-            // clear a value left by a previously selected model.
-            tool_config.insert("model_context_window".to_string(), Value::Null);
         }
     }
 

@@ -3,6 +3,7 @@ use super::{
     collect_codex_history_sessions, collect_opencode_history_sessions, shell_single_quote,
 };
 use crate::get_data_dir;
+use crate::tool::Tool;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -145,11 +146,12 @@ pub(in crate::ai_sessions) fn configured_create_command(
     else {
         return Ok(None);
     };
-    let normalized = if key == "claude" && !configured.contains("{session_id}") {
-        format!("{} --session-id {{session_id}}", configured)
-    } else {
-        configured
-    };
+    let normalized =
+        if matches!(Tool::parse(&key), Tool::Claude) && !configured.contains("{session_id}") {
+            format!("{} --session-id {{session_id}}", configured)
+        } else {
+            configured
+        };
     validate_create_command(&key, &normalized)?;
     Ok(Some(normalized.replace("{session_id}", session_id)))
 }

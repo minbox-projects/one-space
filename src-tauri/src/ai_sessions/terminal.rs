@@ -4,6 +4,7 @@ use super::{
     codex_resume_command, configured_create_command, now_epoch_millis, opencode_new_command,
     resolve_native_session_id_after_create,
 };
+use crate::tool::Tool;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -203,11 +204,9 @@ pub(in crate::ai_sessions) fn antigravity_managed_launch_env() -> HashMap<String
     let Some(provider_id) = state.active.get("antigravity") else {
         return env;
     };
-    let Some(provider) = state
-        .providers
-        .iter()
-        .find(|provider| provider.id == *provider_id && provider.tool == "antigravity")
-    else {
+    let Some(provider) = state.providers.iter().find(|provider| {
+        provider.id == *provider_id && matches!(Tool::parse(&provider.tool), Tool::Antigravity)
+    }) else {
         return env;
     };
     let api_key = provider.api_key.trim();

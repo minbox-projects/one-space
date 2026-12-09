@@ -11,6 +11,7 @@ use crate::ai_gateway::storage::{
     local_base_url, local_origin, modify_config, read_config, resolve_default_key_id,
 };
 use crate::ai_gateway::{now_ts, ClaudeModelSelection, GatewayConfig, TerminalSyncRecord};
+use crate::tool::Tool;
 use serde_json::Value;
 
 /// Pending-sync is derived from the persisted ledger, never from the redacted api_key.
@@ -31,11 +32,11 @@ pub(in crate::ai_gateway) fn terminal_sync_pending(
 /// the stored gateway record. Key material is never part of the comparison, so
 /// callers may build the fresh payload with a placeholder key.
 fn terminal_model_selection_drifted(tool: &str, stored: &Value, generated: &Value) -> bool {
-    match tool {
-        "opencode" => {
+    match Tool::parse(tool) {
+        Tool::OpenCode => {
             stored.pointer("/tool_config/models") != generated.pointer("/tool_config/models")
         }
-        "codex" => {
+        Tool::Codex => {
             stored.get("model") != generated.get("model")
                 || context_scalar(stored.pointer("/tool_config/model_context_window"))
                     != context_scalar(generated.pointer("/tool_config/model_context_window"))
@@ -148,6 +149,7 @@ pub(in crate::ai_gateway) fn terminal_targets_from(
         .unwrap_or(&[]);
     let mut targets = Vec::new();
     for tool in SUPPORTED_TERMINAL_TOOLS {
+        let parsed = Tool::parse(tool);
         let ledger = config
             .terminal_syncs
             .iter()
@@ -162,29 +164,27 @@ pub(in crate::ai_gateway) fn terminal_targets_from(
         let synced = provider_id.is_some();
         // Claude's native base URL is the bare origin; the OpenAI tools keep the
         // `/v1` loopback base URL.
-        let current_base_url = if tool == "claude" {
-            local_origin(config.port)
-        } else {
-            local_base_url(config.port)
+        let current_base_url = match parsed {
+            Tool::Claude => local_origin(config.port),
+            _ => local_base_url(config.port),
         };
         // The Claude target exposes a model-only snapshot of the persisted
         // choices; an incomplete snapshot counts as drifted (pending) but stays
         // `synced` through the marker, so a manual sync can request replacement.
-        let claude_models = if tool == "claude" {
-            managed.and_then(claude_selection_from_provider)
-        } else {
-            None
+        let claude_models = match parsed {
+            Tool::Claude => managed.and_then(claude_selection_from_provider),
+            _ => None,
         };
-        let context = if tool == "opencode" {
-            opencode_context_summary(config)
-        } else if tool == "codex" {
-            // Match the generated sync selection: the owned record's current
-            // model can retain a previously selected enabled pool alias.
-            let previous_model = managed
-                .and_then(|provider| provider.get("model").and_then(Value::as_str));
-            codex_context_summary(config, previous_model)
-        } else {
-            claude_context_summary(config, claude_models.as_ref())
+        let context = match parsed {
+            Tool::OpenCode => opencode_context_summary(config),
+            Tool::Codex => {
+                // Match the generated sync selection: the owned record's current
+                // model can retain a previously selected enabled pool alias.
+                let previous_model = managed
+                    .and_then(|provider| provider.get("model").and_then(Value::as_str));
+                codex_context_summary(config, previous_model)
+            }
+            _ => claude_context_summary(config, claude_models.as_ref()),
         };
         let pending_sync = match (synced, ledger) {
             (true, Some(record)) => {
@@ -193,14 +193,15 @@ pub(in crate::ai_gateway) fn terminal_targets_from(
                     config.default_key_id.as_deref(),
                     &current_base_url,
                 );
-                let model_drifted = if tool == "claude" {
-                    let stored_context = managed.and_then(|stored| {
-                        context_scalar(stored.pointer("/tool_config/claude_auto_compact_window"))
-                    });
-                    claude_models.is_none()
-                        || stored_context != context.applied_context.map(u64::from)
-                } else {
-                    match (provider_id.as_deref(), managed) {
+                let model_drifted = match parsed {
+                    Tool::Claude => {
+                        let stored_context = managed.and_then(|stored| {
+                            context_scalar(stored.pointer("/tool_config/claude_auto_compact_window"))
+                        });
+                        claude_models.is_none()
+                            || stored_context != context.applied_context.map(u64::from)
+                    }
+                    _ => match (provider_id.as_deref(), managed) {
                         (Some(id), Some(stored)) => build_gateway_provider_with_pools(
                             id,
                             tool,
@@ -214,7 +215,7 @@ pub(in crate::ai_gateway) fn terminal_targets_from(
                         .map(|generated| terminal_model_selection_drifted(tool, stored, &generated))
                         .unwrap_or(true),
                         _ => true,
-                    }
+                    },
                 };
                 ledger_pending || model_drifted
             }
@@ -222,9 +223,9 @@ pub(in crate::ai_gateway) fn terminal_targets_from(
         };
         targets.push(TerminalTarget {
             tool: tool.to_string(),
-            name: match tool {
-                "opencode" => "OpenCode".to_string(),
-                "codex" => "Codex".to_string(),
+            name: match parsed {
+                Tool::OpenCode => "OpenCode".to_string(),
+                Tool::Codex => "Codex".to_string(),
                 _ => "Claude".to_string(),
             },
             provider_id,
@@ -351,107 +352,111 @@ where
     }
     let mut planned: Vec<PlannedTool> = Vec::new();
     for tool in &tools {
-        if tool == "claude" {
-            let ledger = config
-                .terminal_syncs
-                .iter()
-                .find(|record| record.tool.eq_ignore_ascii_case("claude"));
-            let managed = find_managed_gateway_provider("claude", providers, ledger, profile);
-            let selection = match claude_models.as_ref() {
-                Some(explicit) => {
-                    let normalized = explicit.normalized().ok_or_else(|| {
-                        "a Claude sync requires all four model choices to be non-blank".to_string()
-                    })?;
-                    validate_claude_selection(&config, &normalized)?;
-                    normalized
-                }
-                None => {
-                    // The read-back path validates exactly like an explicit
-                    // submission. A multi-tool best-effort fan-out (the
-                    // post-template refresh) requests Claude alongside other
-                    // tools: an unavailable or unservable saved selection skips
-                    // only Claude so the rest of the batch still syncs, while a
-                    // Claude-only sync (manual) surfaces the rejection and
-                    // writes nothing.
-                    let fan_out = tools.len() > 1;
-                    match managed.and_then(claude_selection_from_provider) {
-                        Some(saved) => {
-                            if let Err(error) = validate_claude_selection(&config, &saved) {
+        match Tool::parse(tool) {
+            Tool::Claude => {
+                let ledger = config
+                    .terminal_syncs
+                    .iter()
+                    .find(|record| record.tool.eq_ignore_ascii_case("claude"));
+                let managed = find_managed_gateway_provider("claude", providers, ledger, profile);
+                let selection = match claude_models.as_ref() {
+                    Some(explicit) => {
+                        let normalized = explicit.normalized().ok_or_else(|| {
+                            "a Claude sync requires all four model choices to be non-blank"
+                                .to_string()
+                        })?;
+                        validate_claude_selection(&config, &normalized)?;
+                        normalized
+                    }
+                    None => {
+                        // The read-back path validates exactly like an explicit
+                        // submission. A multi-tool best-effort fan-out (the
+                        // post-template refresh) requests Claude alongside other
+                        // tools: an unavailable or unservable saved selection skips
+                        // only Claude so the rest of the batch still syncs, while a
+                        // Claude-only sync (manual) surfaces the rejection and
+                        // writes nothing.
+                        let fan_out = tools.len() > 1;
+                        match managed.and_then(claude_selection_from_provider) {
+                            Some(saved) => {
+                                if let Err(error) = validate_claude_selection(&config, &saved) {
+                                    if fan_out {
+                                        continue;
+                                    }
+                                    return Err(error);
+                                }
+                                saved
+                            }
+                            None => {
                                 if fan_out {
                                     continue;
                                 }
-                                return Err(error);
+                                return Err(
+                                    "a Claude sync requires a saved or submitted model selection; open the Claude model dialog first"
+                                        .to_string(),
+                                );
                             }
-                            saved
-                        }
-                        None => {
-                            if fan_out {
-                                continue;
-                            }
-                            return Err(
-                                "a Claude sync requires a saved or submitted model selection; open the Claude model dialog first"
-                                    .to_string(),
-                            );
                         }
                     }
-                }
-            };
-            let provider_id = managed
-                .and_then(|provider| provider.get("id").and_then(Value::as_str))
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    resolve_gateway_provider_id("claude", providers, &config, profile)
+                };
+                let provider_id = managed
+                    .and_then(|provider| provider.get("id").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        resolve_gateway_provider_id("claude", providers, &config, profile)
+                    });
+                let code = managed
+                    .and_then(|provider| provider.get("code").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| derived_claude_code(&provider_id));
+                let auto_compact_window =
+                    claude_context_summary(&config, Some(&selection)).applied_context;
+                let payload = build_claude_gateway_provider(
+                    &provider_id,
+                    &origin,
+                    &key_value,
+                    &selection,
+                    &code,
+                    auto_compact_window,
+                    profile,
+                );
+                planned.push(PlannedTool {
+                    tool: tool.clone(),
+                    provider_id,
+                    base_url: origin.clone(),
+                    payload,
                 });
-            let code = managed
-                .and_then(|provider| provider.get("code").and_then(Value::as_str))
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| derived_claude_code(&provider_id));
-            let auto_compact_window =
-                claude_context_summary(&config, Some(&selection)).applied_context;
-            let payload = build_claude_gateway_provider(
-                &provider_id,
-                &origin,
-                &key_value,
-                &selection,
-                &code,
-                auto_compact_window,
-                profile,
-            );
-            planned.push(PlannedTool {
-                tool: tool.clone(),
-                provider_id,
-                base_url: origin.clone(),
-                payload,
-            });
-        } else {
-            let provider_id = resolve_gateway_provider_id(tool, providers, &config, profile);
-            // The owned record's current model lets a Codex resync retain an
-            // already selected enabled pool alias instead of dropping it.
-            let managed_ledger = config
-                .terminal_syncs
-                .iter()
-                .find(|record| record.tool.eq_ignore_ascii_case(tool));
-            let previous_model =
-                find_managed_gateway_provider(tool, providers, managed_ledger, profile)
-                    .and_then(|provider| provider.get("model").and_then(Value::as_str));
-            let payload = build_gateway_provider_with_pools(
-                &provider_id,
-                tool,
-                &base_url,
-                &key_value,
-                &config.providers,
-                &config.model_pools,
-                previous_model,
-                profile,
-            )?;
-            planned.push(PlannedTool {
-                tool: tool.clone(),
-                provider_id,
-                base_url: base_url.clone(),
-                payload,
-            });
+            }
+            _ => {
+                let provider_id = resolve_gateway_provider_id(tool, providers, &config, profile);
+                // The owned record's current model lets a Codex resync retain an
+                // already selected enabled pool alias instead of dropping it.
+                let managed_ledger = config
+                    .terminal_syncs
+                    .iter()
+                    .find(|record| record.tool.eq_ignore_ascii_case(tool));
+                let previous_model =
+                    find_managed_gateway_provider(tool, providers, managed_ledger, profile)
+                        .and_then(|provider| provider.get("model").and_then(Value::as_str));
+                let payload = build_gateway_provider_with_pools(
+                    &provider_id,
+                    tool,
+                    &base_url,
+                    &key_value,
+                    &config.providers,
+                    &config.model_pools,
+                    previous_model,
+                    profile,
+                )?;
+                planned.push(PlannedTool {
+                    tool: tool.clone(),
+                    provider_id,
+                    base_url: base_url.clone(),
+                    payload,
+                });
+            }
         }
     }
 

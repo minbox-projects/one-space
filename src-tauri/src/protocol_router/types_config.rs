@@ -1,3 +1,4 @@
+use crate::tool::Tool;
 use super::route_id_for_claude_provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -327,7 +328,7 @@ pub(in crate::protocol_router) fn derived_routes() -> Result<Vec<ProtocolRoute>,
     for claude in state
         .providers
         .iter()
-        .filter(|provider| provider.tool == "claude")
+        .filter(|provider| matches!(Tool::parse(&provider.tool), Tool::Claude))
     {
         let legacy_router = claude.claude_api_format == "open_ai_chat"
             || claude.claude_api_format == "open_ai_responses"

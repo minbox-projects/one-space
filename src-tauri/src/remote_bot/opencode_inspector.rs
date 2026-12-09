@@ -5,6 +5,8 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use tokio::process::Command;
 
+use crate::tool::Tool;
+
 use super::session_inventory::is_subagent_session;
 use super::types::{ExternalOpenCodeSessionInfo, OpenCodeTodoInfo};
 
@@ -225,7 +227,7 @@ pub fn is_opencode_executable_process(cmd: &str) -> bool {
     }
 
     let first_token = tokens.first().copied().unwrap_or("");
-    let is_bin_name = first_token == "opencode"
+    let is_bin_name = matches!(Tool::parse(first_token), Tool::OpenCode)
         || first_token.ends_with("/opencode")
         || (first_token.contains("opencode") && !first_token.ends_with(".js") && !first_token.ends_with(".ts") && !first_token.ends_with(".sh"));
 

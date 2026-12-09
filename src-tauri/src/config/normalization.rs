@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 
+use crate::tool::{Tool, KNOWN_IDS};
 use super::types::DeviceConfig;
 
 pub(super) fn default_ai_model_permission_modes() -> HashMap<String, String> {
-    HashMap::from([
-        ("claude".to_string(), "default".to_string()),
-        ("antigravity".to_string(), "default".to_string()),
-        ("codex".to_string(), "default".to_string()),
-        ("opencode".to_string(), "default".to_string()),
-    ])
+    KNOWN_IDS
+        .into_iter()
+        .map(|id| (id.to_string(), "default".to_string()))
+        .collect()
 }
 
 /// Normalize permission modes: ensure all four tools exist and values are 'default' or 'full_access'.
@@ -17,8 +16,8 @@ pub(super) fn normalize_ai_model_permission_modes(
 ) -> HashMap<String, String> {
     let mut result = default_ai_model_permission_modes();
     if let Some(map) = input {
-        for key in &["claude", "antigravity", "codex", "opencode"] {
-            if let Some(value) = map.get(*key) {
+        for key in KNOWN_IDS {
+            if let Some(value) = map.get(key) {
                 let normalized = if value == "full_access" {
                     "full_access".to_string()
                 } else {
@@ -31,16 +30,21 @@ pub(super) fn normalize_ai_model_permission_modes(
     result
 }
 
+fn default_launch_command(tool: &Tool) -> String {
+    match tool {
+        Tool::Claude => "claude --session-id {session_id}".to_string(),
+        Tool::Antigravity => "agy".to_string(),
+        Tool::Codex => "codex".to_string(),
+        Tool::OpenCode => "opencode".to_string(),
+        Tool::Unknown(value) => value.clone(),
+    }
+}
+
 pub(super) fn default_ai_model_launch_commands() -> HashMap<String, String> {
-    HashMap::from([
-        (
-            "claude".to_string(),
-            "claude --session-id {session_id}".to_string(),
-        ),
-        ("antigravity".to_string(), "agy".to_string()),
-        ("codex".to_string(), "codex".to_string()),
-        ("opencode".to_string(), "opencode".to_string()),
-    ])
+    KNOWN_IDS
+        .into_iter()
+        .map(|id| (id.to_string(), default_launch_command(&Tool::parse(id))))
+        .collect()
 }
 
 /// True when a launch command still invokes the retired `gemini` binary. The
@@ -59,7 +63,8 @@ fn is_usable_launch_command(tool: &str, command: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    !(tool == "antigravity" && launch_command_targets_legacy_gemini(trimmed))
+    !(matches!(Tool::parse(tool), Tool::Antigravity)
+        && launch_command_targets_legacy_gemini(trimmed))
 }
 
 /// Normalize launch commands: ensure the four tools exist, drop empty entries,

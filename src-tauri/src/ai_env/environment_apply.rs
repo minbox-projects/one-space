@@ -4,11 +4,14 @@ use std::fs;
 #[cfg(test)]
 use super::AiProvider;
 
+#[cfg(test)]
+use crate::tool::Tool;
+
 /// Test-only; production CLI configuration is written by the app-store
 /// provider projection.
 #[cfg(test)]
 pub fn remove_ai_environment(provider: AiProvider) -> Result<(), String> {
-    if provider.tool != "opencode" {
+    if !matches!(Tool::parse(&provider.tool), Tool::OpenCode) {
         return Ok(());
     }
     let home_dir = dirs::home_dir().ok_or("Could not find home directory")?;
@@ -41,7 +44,7 @@ pub fn remove_ai_environment(provider: AiProvider) -> Result<(), String> {
 #[cfg(test)]
 pub async fn apply_ai_environment(provider: AiProvider) -> Result<(), String> {
     let home_dir = dirs::home_dir().ok_or("Could not find home directory")?;
-    if provider.tool == "opencode" && provider.is_enabled == Some(false) {
+    if matches!(Tool::parse(&provider.tool), Tool::OpenCode) && provider.is_enabled == Some(false) {
         return remove_ai_environment(provider);
     }
     match provider.tool.as_str() {

@@ -1,4 +1,5 @@
 use crate::atomic_write_string;
+use crate::tool::Tool;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,17 +32,22 @@ struct BackupBlob {
 }
 
 // 备份目标列表
-const BACKUP_TARGETS: &[(&str, &str)] = &[
-    ("claude", "~/.claude.json"),
-    ("claude", "~/.claude/settings.json"),
-    ("claude", "~/.claude/settings.local.json"),
-    ("codex", "~/.codex/config.toml"),
-    ("codex", "~/.codex/auth.json"),
-    ("antigravity", "~/.gemini/antigravity-cli/settings.json"),
-    ("antigravity", "~/.gemini/config/mcp_config.json"),
-    ("opencode", "~/.config/opencode/opencode.json"),
-    ("opencode", "~/.opencode/mcp.json"),
-];
+fn backup_targets(tool: &Tool) -> &'static [&'static str] {
+    match tool {
+        Tool::Claude => &[
+            "~/.claude.json",
+            "~/.claude/settings.json",
+            "~/.claude/settings.local.json",
+        ],
+        Tool::Codex => &["~/.codex/config.toml", "~/.codex/auth.json"],
+        Tool::Antigravity => &[
+            "~/.gemini/antigravity-cli/settings.json",
+            "~/.gemini/config/mcp_config.json",
+        ],
+        Tool::OpenCode => &["~/.config/opencode/opencode.json", "~/.opencode/mcp.json"],
+        Tool::Unknown(_) => &[],
+    }
+}
 
 fn get_backup_dir() -> Result<PathBuf, String> {
     let data_dir = crate::get_data_dir()?;
@@ -91,11 +97,7 @@ pub fn create_backup(tool: String, reason: Option<String>) -> Result<Vec<BackupE
     let mut entries = vec![];
 
     // 备份该工具相关的所有文件
-    for (t, file_path) in BACKUP_TARGETS.iter() {
-        if *t != tool {
-            continue;
-        }
-
+    for file_path in backup_targets(&Tool::parse(&tool)) {
         let expanded_path = expand_home_dir_path(file_path)?;
         if !expanded_path.exists() {
             continue;

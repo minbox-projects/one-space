@@ -4,6 +4,7 @@ use super::{
     CODEX_ONESPACE_MANAGED_KEY, IGNORE_NAMES, INSTALL_SCOPE_GLOBAL, INSTALL_SCOPE_PROJECT, MODELS,
 };
 use crate::config::{self};
+use crate::tool::Tool;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -375,10 +376,9 @@ pub(in crate::subagents) fn normalize_rel_path(rel: &Path) -> String {
 }
 
 pub(in crate::subagents) fn definition_file_name(model: &str) -> &'static str {
-    if model == "antigravity" {
-        "agent.md"
-    } else {
-        "AGENT.md"
+    match Tool::parse(model) {
+        Tool::Antigravity => "agent.md",
+        _ => "AGENT.md",
     }
 }
 

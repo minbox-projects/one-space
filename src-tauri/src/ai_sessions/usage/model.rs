@@ -1,7 +1,6 @@
 use chrono::NaiveDate;
 
-pub(in crate::ai_sessions) const USAGE_TOOLS: [&str; 4] =
-    ["claude", "codex", "antigravity", "opencode"];
+pub(in crate::ai_sessions) const USAGE_TOOLS: [&str; 4] = crate::tool::KNOWN_IDS;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::ai_sessions) struct UsageRecord {
