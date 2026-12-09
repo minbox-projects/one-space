@@ -27,6 +27,7 @@ const RULES = [
   "module-roots",
   "key-manifest",
   "raw-select",
+  "tool-literal",
   "line-count",
 ];
 
@@ -117,7 +118,7 @@ test("passing fixture exits 0 and prints one line per rule", () => {
     assert.ok(lines.some((l) => l.includes(name)), `missing rule line for ${name}: ${r.stdout}`);
   }
   const ruleLines = lines.filter((l) => RULES.some((n) => l.includes(n)));
-  assert.equal(ruleLines.length, 8, r.stdout);
+  assert.equal(ruleLines.length, 9, r.stdout);
 });
 
 test("Step 3 in MEMORY.md fails and names MEMORY.md and narration", () => {
@@ -191,6 +192,78 @@ test("raw-select set equal to baseline passes; a thirty-first file fails", () =>
   const out = output(fail);
   assert.match(out, /raw-select/);
   assert.match(out, /src\/components\/C31\.tsx/);
+});
+
+test("tool-literal rejects a new comparison and names the path, rule and fix", () => {
+  const root = makeFixture({
+    files: { "src/Example.ts": 'export const isClaude = (tool) => tool === "claude";\n' },
+  });
+  const r = run(["--root", root]);
+  assert.notEqual(r.status, 0);
+  const out = output(r);
+  assert.match(out, /tool-literal/);
+  assert.match(out, /src\/Example\.ts/);
+  assert.match(out, /Tool::parse/);
+});
+
+test("tool-literal rejects an array literal listing all four known tools", () => {
+  const root = makeFixture({
+    files: {
+      "src-tauri/src/registry.rs":
+        'pub const TOOLS: [&str; 4] = ["codex", "claude", "opencode", "antigravity"];\n',
+    },
+  });
+  const r = run(["--root", root]);
+  assert.notEqual(r.status, 0);
+  const out = output(r);
+  assert.match(out, /tool-literal/);
+  assert.match(out, /src-tauri\/src\/registry\.rs/);
+  assert.match(out, /Tool::parse/);
+});
+
+test("tool-literal ignores three-of-four lists, tests and the identity module", () => {
+  const root = makeFixture({
+    files: {
+      "src/three.ts": 'export const TOOLS = ["codex", "claude", "opencode"];\n',
+      "src/three.test.ts": 'export const near = (tool) => tool === "claude";\n',
+      "src/tests/helper.tsx": 'export const near = (tool) => tool !== "codex";\n',
+      "src-tauri/src/three.rs": 'pub const TOOLS: [&str; 3] = ["codex", "claude", "opencode"];\n',
+      "src-tauri/src/feature/tests.rs": 'fn near(tool: &str) -> bool { tool == "claude" }\n',
+      "src-tauri/src/feature/tests/helper.rs": 'fn near(tool: &str) -> bool { tool != "codex" }\n',
+      "src-tauri/src/tool.rs":
+        'const IDS: [&str; 4] = ["codex", "claude", "opencode", "antigravity"];\nfn is(t: &str) -> bool { t == "claude" }\n',
+    },
+  });
+  const r = run(["--root", root]);
+  assert.equal(r.status, 0, output(r));
+});
+
+test("tool-literal ratchets per file: baseline count passes, an extra site fails", () => {
+  const oneSite = 'export const isClaude = (tool) => tool === "claude";\n';
+  const twoSites = oneSite + 'export const isCodex = (tool) => tool !== "codex";\n';
+  const baseline = { raw_select: [], long_files: [], tool_literal: { "src/Shared.ts": 1 } };
+
+  const pass = run(["--root", makeFixture({ baseline, files: { "src/Shared.ts": oneSite } })]);
+  assert.equal(pass.status, 0, output(pass));
+
+  const removed = run(["--root", makeFixture({ baseline, files: { "src/Shared.ts": "" } })]);
+  assert.equal(removed.status, 0, output(removed));
+
+  const fail = run(["--root", makeFixture({ baseline, files: { "src/Shared.ts": twoSites } })]);
+  assert.notEqual(fail.status, 0);
+  const out = output(fail);
+  assert.match(out, /tool-literal/);
+  assert.match(out, /src\/Shared\.ts/);
+  assert.match(out, /Tool::parse/);
+});
+
+test("tool-literal reports no violation in the usage aggregation of this repository", () => {
+  const r = run(["--root", path.resolve(HERE, "..")]);
+  const ruleLine = (r.stdout ?? "")
+    .split("\n")
+    .find((line) => line.startsWith("tool-literal:"));
+  assert.equal(ruleLine, "tool-literal: ok", output(r));
+  assert.doesNotMatch(r.stdout ?? "", /ai_sessions\/usage\/aggregation\.rs/);
 });
 
 test("file at exactly 1,200 lines passes and 1,201 fails", () => {

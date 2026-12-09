@@ -1826,6 +1826,70 @@ fn codex_usage_aggregation_treats_cached_input_as_part_of_input() {
 }
 
 #[test]
+fn usage_cache_hit_rate_reads_wire_semantics_per_tool_without_changing_totals() {
+    let codex = aggregate_usage_for_test(
+        "codex",
+        7,
+        vec![UsageRecord {
+            session_id: "codex-session".to_string(),
+            model: Some("gpt-5-codex".to_string()),
+            timestamp_ms: timestamp_days_ago(1),
+            input_tokens: 100,
+            output_tokens: 40,
+            cache_tokens: 80,
+            cache_read_tokens: 80,
+            total_tokens: 140,
+        }],
+    );
+    let claude = aggregate_usage_for_test(
+        "claude",
+        7,
+        vec![UsageRecord {
+            session_id: "claude-session".to_string(),
+            model: Some("claude-opus-4-6".to_string()),
+            timestamp_ms: timestamp_days_ago(1),
+            input_tokens: 20,
+            output_tokens: 10,
+            cache_tokens: 80,
+            cache_read_tokens: 80,
+            total_tokens: 110,
+        }],
+    );
+
+    let codex_day = codex
+        .daily
+        .iter()
+        .find(|day| day.calls == 1)
+        .expect("codex usage day");
+    let claude_day = claude
+        .daily
+        .iter()
+        .find(|day| day.calls == 1)
+        .expect("claude usage day");
+
+    assert_eq!(codex.summary.cache_hit_rate, 80);
+    assert_eq!(codex_day.cache_hit_rate, 80);
+    assert_eq!(codex.models[0].cache_hit_rate, 80);
+    assert_eq!(claude.summary.cache_hit_rate, 80);
+    assert_eq!(claude_day.cache_hit_rate, 80);
+    assert_eq!(claude.models[0].cache_hit_rate, 80);
+
+    assert_eq!(codex.summary.input_tokens, 100);
+    assert_eq!(claude.summary.input_tokens, 20);
+    assert_eq!(codex.summary.total_tokens, 140);
+    assert_eq!(claude.summary.total_tokens, 110);
+    assert_eq!(codex.summary.cache_tokens + claude.summary.cache_tokens, 160);
+    assert_eq!(codex.summary.calls + claude.summary.calls, 2);
+    assert_eq!(codex.summary.output_tokens + claude.summary.output_tokens, 50);
+    assert_eq!(codex.summary.sessions + claude.summary.sessions, 2);
+    assert_eq!(
+        codex.peak_day.map(|day| day.total_tokens).unwrap_or_default()
+            + claude.peak_day.map(|day| day.total_tokens).unwrap_or_default(),
+        250
+    );
+}
+
+#[test]
 fn usage_aggregation_keeps_tools_independent_and_peak_day_by_total() {
     let claude = aggregate_usage_for_test(
         "claude",

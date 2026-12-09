@@ -3,6 +3,7 @@ use super::types::{
     SessionUsageDaily, SessionUsageDayBreakdown, SessionUsageDayStats, SessionUsageModelStats,
     SessionUsagePeakDay, SessionUsageSummary, SessionUsageToolStats,
 };
+use crate::tool::Tool;
 use chrono::{DateTime, Duration, Local};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -96,6 +97,7 @@ pub(super) fn aggregate_tool_usage(
     window: &UsageWindow,
     include_model_breakdown: bool,
 ) -> SessionUsageToolStats {
+    let tool = Tool::parse(tool);
     let mut by_date = HashMap::<String, UsageBucket>::new();
     let mut by_model = HashMap::<String, UsageBucket>::new();
     let mut scanned_calls = 0_u64;
@@ -148,7 +150,7 @@ pub(super) fn aggregate_tool_usage(
             calls: bucket.calls,
             sessions: bucket.sessions.len() as u64,
             cache_hit_rate: cache_hit_rate_percent(
-                tool,
+                &tool,
                 bucket.cache_read_tokens,
                 bucket.input_tokens,
             ),
@@ -193,7 +195,7 @@ pub(super) fn aggregate_tool_usage(
             calls: bucket.calls,
             sessions: bucket.sessions.len() as u64,
             cache_hit_rate: cache_hit_rate_percent(
-                tool,
+                &tool,
                 bucket.cache_read_tokens,
                 bucket.input_tokens,
             ),
@@ -211,7 +213,7 @@ pub(super) fn aggregate_tool_usage(
     });
 
     SessionUsageToolStats {
-        tool: tool.to_string(),
+        tool: tool.id().to_string(),
         source_status: if scan.source_status == "available" && scan.scanned_sessions == 0 {
             "empty".to_string()
         } else {
@@ -236,9 +238,8 @@ fn local_date_key(timestamp_ms: i64) -> Option<String> {
     })
 }
 
-fn cache_hit_rate_percent(tool: &str, cache_read_tokens: u64, input_tokens: u64) -> u64 {
-    // Codex reports cached input as part of input_tokens; other sources report it separately.
-    let total = if tool == "codex" {
+fn cache_hit_rate_percent(tool: &Tool, cache_read_tokens: u64, input_tokens: u64) -> u64 {
+    let total = if tool.capabilities().input_tokens_include_cache {
         input_tokens
     } else {
         input_tokens.saturating_add(cache_read_tokens)
