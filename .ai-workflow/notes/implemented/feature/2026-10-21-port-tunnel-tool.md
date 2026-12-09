@@ -17,7 +17,7 @@ We delivered a dual-mode Port Tunnel tool (`port-tunnel`) in OneSpace with compl
 1. **Toolbox Registry & Navigation**:
    - Registered `port-tunnel` in `src/toolbox/plugins/port-tunnel.ts` with the `Globe` icon (`bg-emerald-500/10 text-emerald-600`), available on both `hub` and `launcher-quick` surfaces (`defaultOrder: 14`).
    - Added `port-tunnel` to `MoreToolsSection` in `src/lib/navigation.ts` and registered it in `src/toolbox/registry.ts`.
-   - Added complete bilingual translation keys in `src/i18n.ts`, `en_keys.txt`, and `zh_keys.txt`.
+   - Added complete bilingual translation keys in `src/i18n.ts` with matching en/zh key paths.
 
 2. **Frontend UI/UX**:
    - Delivered `src/components/PortTunnelTool/` using `ToolShell`, `ToolStatusBadge`, and glowing status indicators.

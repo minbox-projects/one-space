@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 # ai-workflow notes pairing --project <project-root> --write .ai-workflow/notes/implemented/architecture/2026-09-20-gateway-template-model-retirement.md
-2026-09-20-gateway-template-model-retirement.md: e108dba1f8c320a0c430e4aef91a705b839af5cc
-2026-09-20-gateway-template-model-retirement.zh.md: df37bd7ff794a1720cb335c148f8adee790e3e22
+2026-09-20-gateway-template-model-retirement.md: a44198c4e3201afa7c941f02b1abd7044322ba2d
+2026-09-20-gateway-template-model-retirement.zh.md: 57ac90f0b7843e5c7813e88d71265b057552953f

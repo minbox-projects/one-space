@@ -22,8 +22,6 @@
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { AiGateway } from "@/components/AiGateway";
@@ -3368,16 +3366,6 @@ function fallbackLabelKeys(bundle: Record<string, unknown>): string[] {
     .map(([key]) => key);
 }
 
-function readKeyListFile(fileName: string): Set<string> {
-  const contents = readFileSync(resolve(process.cwd(), fileName), "utf8");
-  return new Set(
-    contents
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line !== ""),
-  );
-}
-
 describe("有序回退模型的国际化键（Step 3）", () => {
   it("en 与 zh 同时提供回退控件文案且两侧键集合一致", () => {
     const enBundle = translationBundle("en");
@@ -3398,22 +3386,5 @@ describe("有序回退模型的国际化键（Step 3）", () => {
     expect(
       Object.keys(enBundle).filter((key) => !(key in zhBundle)),
     ).toEqual([]);
-  });
-
-  it("新增的回退键收录进 en_keys.txt 与 zh_keys.txt 且两侧一致", () => {
-    const enKeys = readKeyListFile("en_keys.txt");
-    const zhKeys = readKeyListFile("zh_keys.txt");
-
-    expect({
-      onlyEn: [...enKeys].filter((key) => !zhKeys.has(key)),
-      onlyZh: [...zhKeys].filter((key) => !enKeys.has(key)),
-    }).toEqual({ onlyEn: [], onlyZh: [] });
-
-    const fallbackKeys = fallbackLabelKeys(translationBundle("en"));
-    expect(fallbackKeys.length).toBeGreaterThan(0);
-    for (const key of fallbackKeys) {
-      expect(enKeys.has(key), `en_keys.txt 缺少 ${key}`).toBe(true);
-      expect(zhKeys.has(key), `zh_keys.txt 缺少 ${key}`).toBe(true);
-    }
   });
 });

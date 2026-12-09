@@ -54,7 +54,7 @@ pub(crate) fn default_storage_type_for(is_dev: bool) -> &'static str {
 
 pub fn get_app_dir() -> Result<PathBuf, String> {
     #[cfg(test)]
-    let home_dir = super::test_home::test_home_override().or_else(dirs::home_dir);
+    let home_dir = super::test_home::resolve_home();
     #[cfg(not(test))]
     let home_dir = dirs::home_dir();
     let home_dir = home_dir.ok_or("Could not find home directory")?;
@@ -137,7 +137,7 @@ pub(crate) fn seed_dev_gateway_files_on_start() {
     }
 
     #[cfg(test)]
-    let home_dir = super::test_home::test_home_override().or_else(dirs::home_dir);
+    let home_dir = super::test_home::resolve_home();
     #[cfg(not(test))]
     let home_dir = dirs::home_dir();
     let Some(home_dir) = home_dir else {

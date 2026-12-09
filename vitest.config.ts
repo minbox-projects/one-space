@@ -13,6 +13,6 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test/setup.ts",
-    exclude: [...configDefaults.exclude, '**/.worktrees/**', 'tools/**'],
+    exclude: [...configDefaults.exclude, '**/.worktrees/**', '**/.ai-workflow/**', 'tools/**'],
   },
 })

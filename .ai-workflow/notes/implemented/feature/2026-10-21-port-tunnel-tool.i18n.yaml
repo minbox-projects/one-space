@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 # ai-workflow notes pairing --project <project-root> --write .ai-workflow/notes/implemented/feature/2026-10-21-port-tunnel-tool.md
-2026-10-21-port-tunnel-tool.md: 2207476b8f1c62ecae14a38bff2a99b15efd8793
-2026-10-21-port-tunnel-tool.zh.md: 5607354a8396f5f5899ad249453742cfee978851
+2026-10-21-port-tunnel-tool.md: 099e3378a518f01db151d4e25624b9e400d4a0f5
+2026-10-21-port-tunnel-tool.zh.md: f9265cba09a6eaf1f6b7b5141236bbc887bce7db

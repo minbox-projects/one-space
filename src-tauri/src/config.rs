@@ -34,6 +34,7 @@ pub(crate) mod test_home {
 
     thread_local! {
         static TEST_HOME_OVERRIDE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static UNGUARDED_TEST_HOME: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
     /// Returns the current thread's HOME override, if a [`TestHomeGuard`] is
@@ -41,6 +42,53 @@ pub(crate) mod test_home {
     /// `dirs::home_dir()` when this is `None`.
     pub(crate) fn test_home_override() -> Option<PathBuf> {
         TEST_HOME_OVERRIDE.with(|slot| slot.borrow().clone())
+    }
+
+    /// Per-thread sandbox home for tests that never isolated their home. It
+    /// lives under the OS temp directory, so forgetting isolation can no longer
+    /// reach the developer's real release profile.
+    fn unguarded_test_home() -> PathBuf {
+        UNGUARDED_TEST_HOME.with(|slot| {
+            slot.borrow_mut()
+                .get_or_insert_with(|| {
+                    let dir = std::env::temp_dir().join(format!(
+                        "onespace-unguarded-test-home-{}-{:?}",
+                        std::process::id(),
+                        std::thread::current().id()
+                    ));
+                    let _ = std::fs::create_dir_all(&dir);
+                    dir
+                })
+                .clone()
+        })
+    }
+
+    /// A HOME under the OS temp directory is an explicit test fixture that
+    /// legacy helpers install through the `HOME` variable; honor it. Any other
+    /// home is the developer's profile and is replaced by the sandbox. Both
+    /// sides are canonicalized because macOS exposes `/var/...` as
+    /// `/private/var/...` depending on the caller.
+    fn is_test_fixture_home(home: &std::path::Path) -> bool {
+        let canonical = |path: &std::path::Path| {
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        let home = canonical(home);
+        let temp = canonical(&std::env::temp_dir());
+        home.starts_with(&temp)
+            || home.starts_with("/tmp")
+            || home.starts_with("/private/tmp")
+    }
+
+    /// Home used by test-build path resolution: the active guard's override, a
+    /// deliberate temporary fixture, or an isolated per-thread sandbox.
+    pub(crate) fn resolve_home() -> Option<PathBuf> {
+        if let Some(home) = test_home_override() {
+            return Some(home);
+        }
+        match dirs::home_dir() {
+            Some(home) if is_test_fixture_home(&home) => Some(home),
+            _ => Some(unguarded_test_home()),
+        }
     }
 
     /// Scopes a thread-local HOME override to the creating thread. Dropping the
@@ -457,6 +505,32 @@ mod tests {
         assert!(
             !temp_home.join(".config").join("onespace-dev").exists(),
             "the dev profile directory must not exist for the release profile"
+        );
+    }
+
+    #[test]
+    fn unguarded_test_never_resolves_the_real_release_profile() {
+        // Test builds resolve the release profile because `is_dev_build()` is
+        // false under `cfg(test)`. A test that forgets `TestHomeGuard` must not
+        // therefore read or write the developer's real `~/.config/onespace`.
+        // Serialize with every test that rewrites `HOME` so the real home is
+        // observed here.
+        let _home_lock = crate::lock_test_home_env();
+        let Some(real_home) = dirs::home_dir() else {
+            return;
+        };
+        let real_app_dir = app_dir_for(&real_home, false);
+
+        let resolved = get_app_dir().expect("resolve app dir");
+
+        assert_ne!(
+            resolved, real_app_dir,
+            "an unguarded test resolved the real release profile; activate TestHomeGuard"
+        );
+        assert!(
+            !resolved.starts_with(&real_app_dir),
+            "an unguarded test resolved under the real release profile: {}",
+            resolved.display()
         );
     }
 

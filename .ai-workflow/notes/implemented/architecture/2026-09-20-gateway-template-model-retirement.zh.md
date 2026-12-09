@@ -14,7 +14,7 @@ Status: implemented
 
 退役是单向的。同步绝不重新启用既有映射——对既有映射只会写入 `false`——因此模型回归模板后退役映射仍保持禁用；操作者经服务商对话框显式重新启用的映射，在后续仍列出该模型的同步后也保持启用；既有规则仍会为新出现的启用模板模型补齐一条启用映射。由于禁用映射受既有启用标志语义排除，退役模型无需任何下游改动即退出候选选择、`GET /v1/models`、聚合模型视图与终端同步模型清单。
 
-上游服务商卡片按当前状态解释退役。`UpstreamProviderList` 接收已加载的 `templates` 视图，把服务商 `template_id` 解析到模板视图后，在卡片标题旁渲染来自 `ProviderTemplateIcon.tsx` 的既有 `ProviderTemplateAvatar`，并带 `apiGatewayProviderTemplateAvatarTitle` 无障碍标题（`Created from template {{name}}`）；手动服务商或无法解析的 `template_id` 不渲染头像且不报错。退役映射提示是 `enabled === false` 且 `upstream_model` 不在绑定模板中的映射集合（`isMappingDeprecated`），仅在非空时渲染 `apiGatewayTemplateRetiredMappings` 的数量提示，并在 `apiGatewayTemplateRetiredMappingsTooltip` tooltip 中列出模型名。数量为零时不渲染；由于提示由当前数据派生而非存储事件，重新启用或删除映射会立即使其收缩。`src/i18n.ts` 为三个键提供中英双语，`en_keys.txt` / `zh_keys.txt` 保持配对。
+上游服务商卡片按当前状态解释退役。`UpstreamProviderList` 接收已加载的 `templates` 视图，把服务商 `template_id` 解析到模板视图后，在卡片标题旁渲染来自 `ProviderTemplateIcon.tsx` 的既有 `ProviderTemplateAvatar`，并带 `apiGatewayProviderTemplateAvatarTitle` 无障碍标题（`Created from template {{name}}`）；手动服务商或无法解析的 `template_id` 不渲染头像且不报错。退役映射提示是 `enabled === false` 且 `upstream_model` 不在绑定模板中的映射集合（`isMappingDeprecated`），仅在非空时渲染 `apiGatewayTemplateRetiredMappings` 的数量提示，并在 `apiGatewayTemplateRetiredMappingsTooltip` tooltip 中列出模型名。数量为零时不渲染；由于提示由当前数据派生而非存储事件，重新启用或删除映射会立即使其收缩。`src/i18n.ts` 为三个键提供中英双语，键路径保持一致。
 
 ## Alternatives considered
 

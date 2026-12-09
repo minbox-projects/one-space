@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import i18n from "@/i18n";
 
 const FILE_SHARING_KEYS = [
@@ -1107,8 +1105,8 @@ describe("蓝牙锁国际化键", () => {
 
 // ---------------------------------------------------------------------------
 // Step 2: provider-template binding, strategy and broken-binding bilingual
-// copy (REQ-008 / AC-023). The new keys must exist in both dictionaries and in
-// en_keys.txt / zh_keys.txt with parity.
+// copy (REQ-008 / AC-023). The new keys must exist in both dictionaries with
+// parity.
 // ---------------------------------------------------------------------------
 
 const TEMPLATE_POLICY_BINDING_I18N_KEYS = [
@@ -1126,16 +1124,6 @@ const TEMPLATE_POLICY_BINDING_I18N_KEYS = [
   "aiGatewayProviderTemplateBrokenBinding",
   "aiGatewayProviderEffectiveStrategy",
 ] as const;
-
-function readKeyListFile(fileName: string): Set<string> {
-  const contents = readFileSync(resolve(process.cwd(), fileName), "utf8");
-  return new Set(
-    contents
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line !== ""),
-  );
-}
 
 describe("AI 网关服务商模板策略与绑定国际化键", () => {
   it.each(["en", "zh"] as const)(
@@ -1165,21 +1153,6 @@ describe("AI 网关服务商模板策略与绑定国际化键", () => {
       onlyZh: zhPaths.filter((path) => !enSet.has(path)),
     }).toEqual({ onlyEn: [], onlyZh: [] });
   });
-
-  it("en_keys.txt 与 zh_keys.txt 收录全部新增键且键集合保持一致", () => {
-    const enKeys = readKeyListFile("en_keys.txt");
-    const zhKeys = readKeyListFile("zh_keys.txt");
-
-    expect({
-      onlyEn: [...enKeys].filter((key) => !zhKeys.has(key)),
-      onlyZh: [...zhKeys].filter((key) => !enKeys.has(key)),
-    }).toEqual({ onlyEn: [], onlyZh: [] });
-
-    for (const key of TEMPLATE_POLICY_BINDING_I18N_KEYS) {
-      expect(enKeys.has(key), `en_keys.txt 缺少 ${key}`).toBe(true);
-      expect(zhKeys.has(key), `zh_keys.txt 缺少 ${key}`).toBe(true);
-    }
-  });
 });
 
 describe("AI 网关页面副标题国际化文案", () => {
@@ -1207,11 +1180,10 @@ describe("AI 网关页面副标题国际化文案", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Step 2 (REQ-001): the latency cell's three line labels are bilingual and are
-// mirrored into en_keys.txt / zh_keys.txt. The column label copy (Latency /
-// 延迟) is proven by the rendered UsageLogsPanel behavior test.
-// RED assertions: Frontend must add these exact keys to both dictionaries and
-// both key manifests.
+// Step 2 (REQ-001): the latency cell's three line labels are bilingual. The
+// column label copy (Latency / 延迟) is proven by the rendered UsageLogsPanel
+// behavior test.
+// RED assertions: Frontend must add these exact keys to both dictionaries.
 // ---------------------------------------------------------------------------
 
 const GATEWAY_LATENCY_LABEL_COPY: Record<
@@ -1245,21 +1217,6 @@ describe("AI 网关延迟指标国际化键", () => {
       onlyEn: enPaths.filter((path) => !zhSet.has(path)),
       onlyZh: zhPaths.filter((path) => !enSet.has(path)),
     }).toEqual({ onlyEn: [], onlyZh: [] });
-  });
-
-  it("en_keys.txt 与 zh_keys.txt 收录三条延迟指标键且键集合保持一致", () => {
-    const enKeys = readKeyListFile("en_keys.txt");
-    const zhKeys = readKeyListFile("zh_keys.txt");
-
-    expect({
-      onlyEn: [...enKeys].filter((key) => !zhKeys.has(key)),
-      onlyZh: [...zhKeys].filter((key) => !enKeys.has(key)),
-    }).toEqual({ onlyEn: [], onlyZh: [] });
-
-    for (const key of Object.keys(GATEWAY_LATENCY_LABEL_COPY)) {
-      expect(enKeys.has(key), `en_keys.txt 缺少 ${key}`).toBe(true);
-      expect(zhKeys.has(key), `zh_keys.txt 缺少 ${key}`).toBe(true);
-    }
   });
 });
 
@@ -1389,25 +1346,6 @@ describe("AI 网关模型池推理策略 UI 国际化键", () => {
       onlyZh: zhPaths.filter((path) => !enSet.has(path)),
     }).toEqual({ onlyEn: [], onlyZh: [] });
   });
-
-  it("en_keys.txt 与 zh_keys.txt 收录推理策略 UI 键且键集合保持一致", () => {
-    const enKeys = readKeyListFile("en_keys.txt");
-    const zhKeys = readKeyListFile("zh_keys.txt");
-
-    expect({
-      onlyEn: [...enKeys].filter((key) => !zhKeys.has(key)),
-      onlyZh: [...zhKeys].filter((key) => !enKeys.has(key)),
-    }).toEqual({ onlyEn: [], onlyZh: [] });
-
-    const pinned = [
-      ...Object.keys(POOL_REASONING_UI_COPY),
-      ...Object.keys(POOL_REASONING_UI_COUNT_COPY),
-    ];
-    for (const key of pinned) {
-      expect(enKeys.has(key), `en_keys.txt 缺少 ${key}`).toBe(true);
-      expect(zhKeys.has(key), `zh_keys.txt 缺少 ${key}`).toBe(true);
-    }
-  });
 });
 
 const FILE_SHARING_PUBLIC_I18N_KEYS = [
@@ -1440,15 +1378,6 @@ describe("File Sharing public tunnel 国际化键", () => {
       expect(typeof translation).toBe("string");
       expect((translation as string).trim()).not.toBe("");
       expect(translation).not.toBe(key);
-    }
-  });
-
-  it("新增公网共享键已登记到 en/zh 键列表", () => {
-    const enKeys = readKeyListFile("en_keys.txt");
-    const zhKeys = readKeyListFile("zh_keys.txt");
-    for (const key of FILE_SHARING_PUBLIC_I18N_KEYS) {
-      expect(enKeys.has(key), `en_keys.txt 缺少 ${key}`).toBe(true);
-      expect(zhKeys.has(key), `zh_keys.txt 缺少 ${key}`).toBe(true);
     }
   });
 });
@@ -1519,14 +1448,5 @@ describe("AI 网关请求日志接口协议标签国际化键", () => {
       onlyEn: enPaths.filter((path) => !zhSet.has(path)),
       onlyZh: zhPaths.filter((path) => !enSet.has(path)),
     }).toEqual({ onlyEn: [], onlyZh: [] });
-  });
-
-  it("en_keys.txt 与 zh_keys.txt 收录全部协议标签键", () => {
-    const enKeys = readKeyListFile("en_keys.txt");
-    const zhKeys = readKeyListFile("zh_keys.txt");
-    for (const key of Object.keys(REQUEST_LOG_PROTOCOL_COPY)) {
-      expect(enKeys.has(key), `en_keys.txt 缺少 ${key}`).toBe(true);
-      expect(zhKeys.has(key), `zh_keys.txt 缺少 ${key}`).toBe(true);
-    }
   });
 });

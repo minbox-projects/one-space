@@ -29,6 +29,7 @@ export const RULES = [
   "memory-size",
   "bullet-identifiers",
   "module-roots",
+  "key-manifest",
   "raw-select",
   "line-count",
 ];
@@ -232,6 +233,18 @@ function checkModuleRoots(root) {
   return violations;
 }
 
+// A hand-maintained mirror of the translation keys drifts from the runtime
+// bundle, because every feature has to remember to update it. The locale
+// bundles are the only key authority; `src/i18n.test.ts` asserts en/zh parity.
+const KEY_MANIFESTS = ["en_keys.txt", "zh_keys.txt"];
+
+function checkKeyManifests(root) {
+  return KEY_MANIFESTS.filter((file) => existsSync(path.join(root, file))).map(
+    (file) =>
+      `${file}: key-manifest delete this mirror; src/i18n/locales/{en,zh} is the only key authority`,
+  );
+}
+
 // Every `src/**/*.tsx` file that still renders a bare `<select>`. Paths are
 // repository-relative and sorted so they can be written straight into the
 // baseline.
@@ -297,6 +310,7 @@ export function checkAll(root, baseline = {}) {
     ["memory-size", checkMemorySize(root)],
     ["bullet-identifiers", checkBulletIdentifiers(root)],
     ["module-roots", checkModuleRoots(root)],
+    ["key-manifest", checkKeyManifests(root)],
     ["raw-select", checkRawSelect(root, baseline)],
     ["line-count", checkLineCount(root, baseline)],
   ].map(([name, violations]) => ({ name, violations }));

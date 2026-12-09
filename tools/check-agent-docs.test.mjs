@@ -25,6 +25,7 @@ const RULES = [
   "memory-size",
   "bullet-identifiers",
   "module-roots",
+  "key-manifest",
   "raw-select",
   "line-count",
 ];
@@ -116,7 +117,7 @@ test("passing fixture exits 0 and prints one line per rule", () => {
     assert.ok(lines.some((l) => l.includes(name)), `missing rule line for ${name}: ${r.stdout}`);
   }
   const ruleLines = lines.filter((l) => RULES.some((n) => l.includes(n)));
-  assert.equal(ruleLines.length, 7, r.stdout);
+  assert.equal(ruleLines.length, 8, r.stdout);
 });
 
 test("Step 3 in MEMORY.md fails and names MEMORY.md and narration", () => {
@@ -253,4 +254,21 @@ test("module root owner_role disagreement fails", () => {
   const r = run(["--root", root]);
   assert.notEqual(r.status, 0);
   assert.match(output(r), /module-roots/);
+});
+
+test("a hand-maintained key mirror fails and names the deleting fix", () => {
+  const root = makeFixture({ files: { "en_keys.txt": "aiGateway\n" } });
+  const r = run(["--root", root]);
+  assert.notEqual(r.status, 0);
+  const out = output(r);
+  assert.match(out, /key-manifest/);
+  assert.match(out, /en_keys\.txt/);
+  assert.match(out, /delete/);
+  assert.match(out, /src\/i18n\/locales/);
+});
+
+test("both retired key mirrors absent passes", () => {
+  const root = makeFixture();
+  const r = run(["--root", root]);
+  assert.equal(r.status, 0, output(r));
 });

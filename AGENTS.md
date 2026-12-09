@@ -18,6 +18,7 @@ This file records only the project-local increments the contract does not define
 | `npm test` | Vitest behavior suite. |
 | `npm run check:cli-matrix` | `tools/check-cli-matrix.sh`, the CLI provider matrix check. |
 | `npm run check:agent-docs` | Agent documentation consistency check. |
+| `npm run check:agent-docs:test` | Node behavior suite for the checker's rules. |
 | `cargo test`, run in `src-tauri/` | Rust backend tests. |
 
 Run the commands that cover the changed surface, and report the exit status of each.

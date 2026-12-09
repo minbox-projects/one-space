@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 # ai-workflow notes pairing --project <project-root> --write .ai-workflow/notes/implemented/architecture/2026-12-07-agent-text-authority.md
-2026-12-07-agent-text-authority.md: 01a1fca28016e8607947141eb23d33cee1769099
-2026-12-07-agent-text-authority.zh.md: 44fe1165c8b43e20b18b51f393dcea48a25a2881
+2026-12-07-agent-text-authority.md: 006606390fc8f01c61278434dfe65ab1f6032ec0
+2026-12-07-agent-text-authority.zh.md: f97d5600888a7ca4b66cdb90f38bd7bfea4b5a1b

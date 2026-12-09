@@ -407,6 +407,7 @@ pub struct GlobalProxyGuard {
     _home: crate::config::test_home::TestHomeGuard,
     _temp: PathBuf,
     saved_env: Vec<(String, Option<String>)>,
+    _home_lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Drop for GlobalProxyGuard {
@@ -421,6 +422,10 @@ impl Drop for GlobalProxyGuard {
 }
 
 pub fn with_global_proxy(config: Option<ProxyConfig>) -> GlobalProxyGuard {
+    // `HOME` is process-global, so this helper must hold the same lock as every
+    // other test that rewrites it; otherwise a parallel test sees this temporary
+    // home mid-run.
+    let home_lock = crate::lock_test_home_env();
     let temp = std::env::temp_dir().join(format!("onespace-proxy-test-{}", std::process::id()));
     std::fs::create_dir_all(&temp).unwrap();
     let home_guard = crate::config::test_home::TestHomeGuard::set(temp.clone());
@@ -444,5 +449,6 @@ pub fn with_global_proxy(config: Option<ProxyConfig>) -> GlobalProxyGuard {
         _home: home_guard,
         _temp: temp,
         saved_env,
+        _home_lock: home_lock,
     }
 }

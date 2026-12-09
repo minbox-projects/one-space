@@ -15,7 +15,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "check:cli-matrix": "bash ./tools/check-cli-matrix.sh",
-    "check:agent-docs": "node ./tools/check-agent-docs.mjs"
+    "check:agent-docs": "node ./tools/check-agent-docs.mjs",
+    "check:agent-docs:test": "node --test ./tools/check-agent-docs.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

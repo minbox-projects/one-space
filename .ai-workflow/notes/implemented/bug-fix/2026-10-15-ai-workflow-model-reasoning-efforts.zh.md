@@ -29,7 +29,7 @@ AI Workflow 模型切换器对 9×3 角色/宿主矩阵的每个单元格都套�
 
 后端 Save（`ai_workflow_save_profile`）保留既有六值 schema 校验，并在其通过之后、原子写入之前，按同一 home 解析独立重新读取本地能力，拒绝已知模型中声明不支持的 effort（即便该值 schema 合法），返回点名 role、host 与 model 的错误。profile 与 active-profile 配置均保持不变，未知模型的 schema 合法手动值仍可保存。Save 与激活保持分离。
 
-所有新增提示与校验消息在 `src/i18n.ts` 中以英文与中文提供，并有匹配的 `en_keys.txt` 与 `zh_keys.txt` 条目：`aiWorkflow.effortSchemaExcluded`、`aiWorkflow.effortIncompatibility`、`aiWorkflow.effortUnknownHint`、`aiWorkflow.effortInvalid`、`aiWorkflow.batchEffortSkippedUnknown`、`aiWorkflow.batchEffortNoCommon` 与 `aiWorkflow.batchEffortNoTargets`。
+所有新增提示与校验消息在 `src/i18n.ts` 中以英文与中文提供，键路径保持一致：`aiWorkflow.effortSchemaExcluded`、`aiWorkflow.effortIncompatibility`、`aiWorkflow.effortUnknownHint`、`aiWorkflow.effortInvalid`、`aiWorkflow.batchEffortSkippedUnknown`、`aiWorkflow.batchEffortNoCommon` 与 `aiWorkflow.batchEffortNoTargets`。
 
 交付行为由 `src-tauri/src/ai_workflow_profiles/tests.rs` 中基于 fixture 的公开 Rust 模型源与 Save 测试覆盖（`cargo test --manifest-path src-tauri/Cargo.toml --lib ai_workflow_profiles`，提交 `9a1f6fdf7ece5977b79502cfaebc65d268e7d957`，退出 0，35 例通过，含 26 例保留用例），并由 React Testing Library 的编辑器、模型变更、批量与 Save 交互覆盖（`npm test -- src/components/AiWorkflowModelSwitcher/AiWorkflowModelSwitcher.test.tsx src/lib/aiWorkflowProfiles.test.ts src/i18n.test.ts`，提交 `faa50667fcc6f7e329196028976112cebdabb5fa`，退出 0，151 例通过）。`npm run build` 与限定范围的 `npx eslint` 命令退出 0。未进行任何实时服务商探测、网络目录刷新或 CLI 安装。
 

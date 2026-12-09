@@ -14,7 +14,7 @@ Status: implemented
 
 `MEMORY.md` 只记录当前标准：没有交付叙述、没有提交引用、没有需求标识符，也不转录冗长的符号清单。原本存放标识符清单的位置，条目改为写明所属模块路径与检索命令。它只陈述一次：`src-tauri/src` 下的 Rust 源码不被导航定位器做符号索引，需要定位时用 `rg`。它是模块根的唯一记录权威，其四条模块根行必须与 `.ai-workflow/index/navigation.json` 双向一致，包括 `owner_role`。
 
-`npm run check:agent-docs` 运行一个只用 Node 内置模块的脚本 `tools/check-agent-docs.mjs`，行为测试位于 `tools/check-agent-docs.test.mjs`。它执行七条规则，并为每条规则打印一行：`AGENTS.md` 与 `MEMORY.md` 中的叙述性模式；这两个文件中的失效相对 Markdown 链接；`MEMORY.md` 不超过 80,000 字节；`MEMORY.md` 中没有任何条目携带十个或更多反引号标识符；`MEMORY.md` 模块根与导航索引双向相等；`src` 下不得新增超出已记录 30 文件基线的裸 `<select>` 文件，共享的 `CustomSelect` 组件与测试文件除外；也不得新增超出已记录 9 文件基线的超过 1,200 行源文件，测试除外。违规时它以非零状态退出，并点名违规路径与规则。
+`npm run check:agent-docs` 运行一个只用 Node 内置模块的脚本 `tools/check-agent-docs.mjs`，行为测试位于 `tools/check-agent-docs.test.mjs`。它执行八条规则，并为每条规则打印一行：`AGENTS.md` 与 `MEMORY.md` 中的叙述性模式；这两个文件中的失效相对 Markdown 链接；`MEMORY.md` 不超过 80,000 字节；`MEMORY.md` 中没有任何条目携带十个或更多反引号标识符；`MEMORY.md` 模块根与导航索引双向相等；不得重新引入 `en_keys.txt`/`zh_keys.txt` 键清单镜像，因为语言 bundle 是唯一键权威；`src` 下不得新增超出已记录 30 文件基线的裸 `<select>` 文件，共享的 `CustomSelect` 组件与测试文件除外；也不得新增超出已记录 9 文件基线的超过 1,200 行源文件，测试除外。违规时它以非零状态退出，并点名违规路径与规则。
 
 这两条棘轮之所以存在，是因为约定真实但尚未完成：仍有 30 个文件渲染裸 `<select>`，9 个源文件超过 1,200 行。记录实测基线使每条约定由机器校验，而不是默默为假；修好一处后下调记录值是刻意动作。两份基线都存放在 `tools/agent-docs-baseline.json`。
 

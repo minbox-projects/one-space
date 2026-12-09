@@ -17,7 +17,7 @@ Status: implemented
 1. **工具箱注册表与导航**：
    - 在 `src/toolbox/plugins/port-tunnel.ts` 中注册 `port-tunnel`，使用 `Globe` 图标（`bg-emerald-500/10 text-emerald-600`），在 `hub` 与 `launcher-quick` 两个入口均可用（`defaultOrder: 14`）。
    - 将 `port-tunnel` 加入 `src/lib/navigation.ts` 的 `MoreToolsSection`，并在 `src/toolbox/registry.ts` 中注册。
-   - 在 `src/i18n.ts`、`en_keys.txt` 与 `zh_keys.txt` 中补充完整的中英双语词条。
+   - 在 `src/i18n.ts` 中补充完整的中英双语词条，键路径保持一致。
 
 2. **前端界面与用户体验**：
    - 交付 `src/components/PortTunnelTool/`，使用 `ToolShell`、`ToolStatusBadge` 与微光状态指示。
