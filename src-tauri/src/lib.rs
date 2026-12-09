@@ -41,6 +41,7 @@ pub mod webhook_catcher;
 mod ssh_tunnels;
 mod storage;
 mod subagents;
+mod tool;
 pub mod tunnel;
 mod updater;
 mod version_detect;
@@ -115,5 +116,8 @@ mod job_key_behavior_tests;
 
 #[cfg(test)]
 mod api_contract_behavior_tests;
+
+#[cfg(test)]
+mod tool_behavior_tests;
 
 
