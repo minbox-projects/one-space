@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
+// Local order: this list seeds the `models` array each catalog entry returns
+// to the UI.
 pub(in crate::skills) const MODELS: [&str; 4] = ["claude", "antigravity", "codex", "opencode"];
 pub(in crate::skills) const GLOBAL_SKILL_MODEL: &str = "global";
 pub(in crate::skills) const IGNORE_NAMES: [&str; 5] =

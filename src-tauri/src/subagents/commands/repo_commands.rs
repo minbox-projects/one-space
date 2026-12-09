@@ -14,6 +14,7 @@ use crate::subagents::{
     RepositorySubagentView, SubagentRecord, SubagentsSyncState, INSTALL_SCOPE_GLOBAL,
     INSTALL_SCOPE_PROJECT, MODELS,
 };
+use crate::tool::Tool;
 use std::fs;
 
 #[tauri::command]
@@ -84,6 +85,7 @@ pub async fn subagents_repo_set_model(
     let repo_scope = normalize_install_scope(input.scope.as_deref());
     let repo_project_root =
         normalize_project_root_for_scope(&repo_scope, input.project_root.as_deref())?;
+    let tool = Tool::parse(&input.model);
     let dedupe_key = format!(
         "repo_set:{}:{}:{}:{}:{}",
         input.repo_key,
@@ -230,7 +232,7 @@ pub async fn subagents_repo_set_model(
                 agent_tools: repo.tools.clone(),
             });
         }
-        if input.model == "codex" && repo_scope == INSTALL_SCOPE_PROJECT {
+        if matches!(tool, Tool::Codex) && repo_scope == INSTALL_SCOPE_PROJECT {
             if let Some(project_root) = repo_project_root.as_deref() {
                 let prompt = fs::read_to_string(dest.join("AGENT.md")).unwrap_or_default();
                 upsert_codex_project_agent_entry(
@@ -271,7 +273,7 @@ pub async fn subagents_repo_set_model(
                     let _ = fs::remove_dir_all(&compat);
                 }
             }
-            if input.model == "codex" && repo_scope == INSTALL_SCOPE_PROJECT {
+            if matches!(tool, Tool::Codex) && repo_scope == INSTALL_SCOPE_PROJECT {
                 if let Some(project_root) = repo_project_root.as_deref() {
                     let _ = remove_codex_project_agent_entry(project_root, &dir_name);
                 }

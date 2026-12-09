@@ -12,6 +12,7 @@ use crate::subagents::{
     upsert_repository_from_dir, ApiOk, InstallInput, SubagentRecord, INSTALL_SCOPE_GLOBAL,
     INSTALL_SCOPE_PROJECT, MODELS,
 };
+use crate::tool::Tool;
 use std::fs;
 
 #[tauri::command]
@@ -22,6 +23,7 @@ pub async fn subagents_install(
     let install_scope = normalize_install_scope(input.scope.as_deref());
     let install_project_root =
         normalize_project_root_for_scope(&install_scope, input.project_root.as_deref())?;
+    let tool = Tool::parse(&input.model);
     let dedupe_key = format!(
         "install:{}:{}:{}:{}",
         input.model,
@@ -170,7 +172,7 @@ pub async fn subagents_install(
     )?;
     let repo_src = repo_storage_dir(&repo_record.repo_key)?;
     replace_dir_atomic(&repo_src, &dest)?;
-    if input.model == "antigravity" {
+    if matches!(tool, Tool::Antigravity) {
         let desired = definition_file_name(&input.model);
         if let Some(existing) = find_definition_markdown(&dest) {
             if existing.file_name().and_then(|v| v.to_str()) != Some(desired) {
@@ -217,7 +219,7 @@ pub async fn subagents_install(
         ensure_within(&compat_root, &compat_dest)?;
         replace_dir_atomic(&dest, &compat_dest)?;
     }
-    if input.model == "codex" && install_scope == INSTALL_SCOPE_PROJECT {
+    if matches!(tool, Tool::Codex) && install_scope == INSTALL_SCOPE_PROJECT {
         if let Some(project_root) = install_project_root.as_deref() {
             let prompt = fs::read_to_string(dest.join("AGENT.md")).unwrap_or_default();
             upsert_codex_project_agent_entry(

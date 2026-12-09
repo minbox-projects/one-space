@@ -18,6 +18,7 @@ use crate::subagents::{
     ApiOk, CatalogOpenFolderResult, CatalogSubagentKeyInput, SubagentKeyInput, SubagentRecord,
     SubagentsLocalState, SubagentsState, INSTALL_SCOPE_GLOBAL, INSTALL_SCOPE_PROJECT, MODELS,
 };
+use crate::tool::Tool;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ pub(in crate::subagents) fn reconcile_one_model(
     scope: &str,
     project_root: Option<&str>,
 ) -> Result<(), String> {
+    let tool = Tool::parse(model);
     if scope == INSTALL_SCOPE_PROJECT {
         let root = project_root.ok_or("subagents/project_root_required")?;
         let project_root_path = PathBuf::from(root);
@@ -67,7 +69,7 @@ pub(in crate::subagents) fn reconcile_one_model(
             }
         }
 
-        if model == "codex" {
+        if matches!(tool, Tool::Codex) {
             let local_state = load_local_subagents_state()?;
             let sync_state = load_sync_state()?;
             let cfg = config::get_storage_config()?;
