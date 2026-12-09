@@ -259,7 +259,10 @@ test("tool-literal ratchets per file: baseline count passes, an extra site fails
 
 test("tool-literal reports no violation in the usage aggregation of this repository", () => {
   const r = run(["--root", path.resolve(HERE, "..")]);
-  assert.match(r.stdout ?? "", /tool-literal: ok/);
+  const ruleLine = (r.stdout ?? "")
+    .split("\n")
+    .find((line) => line.startsWith("tool-literal:"));
+  assert.equal(ruleLine, "tool-literal: ok", output(r));
   assert.doesNotMatch(r.stdout ?? "", /ai_sessions\/usage\/aggregation\.rs/);
 });
 

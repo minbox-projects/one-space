@@ -105,4 +105,4 @@ OneSpace 是面向开发者的 macOS 桌面工作台（Tauri 2 + React 19 + Type
 
 - 只做必要改动并匹配现有风格；不引入未使用的抽象或依赖；新增库前先确认 `package.json` 与 `Cargo.toml` 已有该依赖。
 - 前端行为测试用 vitest 与 Testing Library 并与被测文件同目录；后端测试在对应域的 `tests.rs` 或 `tests/` 子目录。
-- 改文档后运行 `npm run check:agent-docs` 与 `ai-workflow context validate`，后者校验导航 JSON 与其生成视图一致；`check:agent-docs` 的基线只降不升。
+- 改文档后运行 `npm run check:agent-docs` 与 `ai-workflow context validate`，后者校验导航 JSON 与其生成视图一致；`check:agent-docs` 的文件清单基线（`raw_select`、`long_files`）只降不升，`tool_literal` 的按文件计数基线只允许在有记录理由时上调。

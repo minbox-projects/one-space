@@ -3,6 +3,8 @@ pub(crate) enum Tool {
     Claude,
     OpenCode,
     Antigravity,
+    /// Any other persisted value, preserved verbatim. Retired or future CLI
+    /// names keep loading and report cache-exclusive input tokens.
     Unknown(String),
 }
 

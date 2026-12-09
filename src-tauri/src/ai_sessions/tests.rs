@@ -1878,10 +1878,6 @@ fn usage_cache_hit_rate_reads_wire_semantics_per_tool_without_changing_totals() 
     assert_eq!(claude.summary.input_tokens, 20);
     assert_eq!(codex.summary.total_tokens, 140);
     assert_eq!(claude.summary.total_tokens, 110);
-    assert_eq!(
-        codex.summary.total_tokens + claude.summary.total_tokens,
-        250
-    );
     assert_eq!(codex.summary.cache_tokens + claude.summary.cache_tokens, 160);
     assert_eq!(codex.summary.calls + claude.summary.calls, 2);
     assert_eq!(codex.summary.output_tokens + claude.summary.output_tokens, 50);

@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`src-tauri/src/tool.rs` 是唯一身份权威。`Tool` 包含 `Codex`、`Claude`、`OpenCode`、`Antigravity` 与 `Unknown(String)`；`Tool::parse` 是持久化工具字符串的边界解析，`Tool::id` 输出规范值，`Unknown` 按字节原样保留其他值，因此 `gemini` 这类已退役或未来出现的值仍能加载并往返。四个已知 ID 只在那里枚举。
+`src-tauri/src/tool.rs` 是唯一身份权威。`Tool` 包含 `Codex`、`Claude`、`OpenCode`、`Antigravity` 与 `Unknown(String)`；`Tool::parse` 是持久化工具字符串的边界解析，`Tool::id` 输出规范值，`Unknown` 按字节原样保留其他值，因此 `gemini` 这类已退役或未来出现的值仍能加载并往返。四个已知 ID 在那里枚举；检查器为自身扫描保留一份守卫副本，但它不是身份权威。
 
 能力集承载行为所需的线上语义。`ToolCapabilities.input_tokens_include_cache` 仅对 Codex 为真，因为它的缓存输入已经计入上报输入；Claude、OpenCode、Antigravity 与任何未知值都为假。未处理的新变体会在穷尽匹配处编译报错，未知值则刻意回退到“输入不含缓存”的默认语义，这一默认对当前所有非 codex 来源都正确。
 

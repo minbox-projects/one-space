@@ -10,7 +10,7 @@ The four supported CLI identities were repeated as string literals throughout th
 
 ## Decision
 
-`src-tauri/src/tool.rs` is the single identity authority. `Tool` has `Codex`, `Claude`, `OpenCode`, `Antigravity` and `Unknown(String)`; `Tool::parse` is the boundary parse for a persisted tool string, `Tool::id` renders the canonical value, and `Unknown` preserves any other value byte-for-byte so a retired or future value such as `gemini` still loads and round-trips. The four known IDs are enumerated only there.
+`src-tauri/src/tool.rs` is the single identity authority. `Tool` has `Codex`, `Claude`, `OpenCode`, `Antigravity` and `Unknown(String)`; `Tool::parse` is the boundary parse for a persisted tool string, `Tool::id` renders the canonical value, and `Unknown` preserves any other value byte-for-byte so a retired or future value such as `gemini` still loads and round-trips. The four known IDs are enumerated there; the checker keeps a guard copy of them for its own scan, not as an identity authority.
 
 Capabilities carry the wire semantics behavior needs. `ToolCapabilities.input_tokens_include_cache` is true only for Codex, whose cached input is already part of the reported input; Claude, OpenCode, Antigravity and every unknown value report false. An unhandled new variant becomes a compile error at exhaustive matches, and an unknown value deliberately falls back to the cache-exclusive default that is correct for every current non-codex source.
 
