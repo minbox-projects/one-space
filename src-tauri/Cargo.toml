@@ -1,6 +1,6 @@
 [package]
 name = "OneSpace"
-version = "0.2.1-beta.6"
+version = "0.2.1-beta.7"
 description = "A Tauri App"
 authors = ["you"]
 license = ""
