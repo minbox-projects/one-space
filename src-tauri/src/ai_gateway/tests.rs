@@ -52,6 +52,7 @@ mod model_pool_terminal_sync;
 mod provider_usage;
 mod output_timing;
 mod deepseek_cache;
+mod deepseek_cache_affinity;
 mod zen_sidecar;
 mod proxy_switch;
 mod stream_idle_timeout;
@@ -20050,7 +20051,7 @@ fn session_affinity_settle_ignores_a_request_without_a_terminal_outcome() {
 async fn session_affinity_expired_binding_behaves_as_absent() {
     assert_eq!(
         super::selection::SESSION_BINDING_IDLE_TIMEOUT,
-        std::time::Duration::from_secs(30 * 60)
+        std::time::Duration::from_secs(24 * 60 * 60)
     );
 
     // Boundary: exactly the timeout of idleness is still live. A separate store
@@ -20102,7 +20103,7 @@ async fn session_affinity_expired_binding_behaves_as_absent() {
 /// used entry; a refreshed entry survives while the untouched one is gone.
 #[test]
 fn session_affinity_lru_evicts_the_least_recently_used_binding() {
-    assert_eq!(super::selection::SESSION_BINDING_CAPACITY, 1024);
+    assert_eq!(super::selection::SESSION_BINDING_CAPACITY, 4096);
     let mut store = super::selection::SessionAffinityStore::new();
 
     for index in 0..super::selection::SESSION_BINDING_CAPACITY {

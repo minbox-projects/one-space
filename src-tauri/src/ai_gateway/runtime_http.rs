@@ -8,6 +8,8 @@ mod server;
 mod streaming;
 mod usage;
 
+pub(super) use super::cache_affinity;
+pub(super) use super::cache_warm;
 pub(super) use super::anthropic::{
     convert_response, error_payload as anthropic_error_payload, is_conversion_path,
     is_messages_path, stream_error_event, validate_conversion_request,

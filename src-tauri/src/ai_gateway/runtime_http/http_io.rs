@@ -216,6 +216,7 @@ pub(super) struct SuppressibleWriter<W> {
     inner: W,
     suppressed: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
+    warm: crate::ai_gateway::cache_warm::WarmLease,
 }
 
 impl<W> SuppressibleWriter<W> {
@@ -223,11 +224,13 @@ impl<W> SuppressibleWriter<W> {
         inner: W,
         suppressed: Arc<AtomicBool>,
         started: Arc<AtomicBool>,
+        warm: crate::ai_gateway::cache_warm::WarmLease,
     ) -> Self {
         Self {
             inner,
             suppressed,
             started,
+            warm,
         }
     }
 }
@@ -238,6 +241,9 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for SuppressibleWriter<W> {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
+        if !buf.is_empty() && buf.starts_with(b"HTTP/1.1 2") {
+            self.warm.mark_ready();
+        }
         if self.suppressed.load(Ordering::Relaxed) {
             return std::task::Poll::Ready(Ok(buf.len()));
         }

@@ -29,6 +29,8 @@ mod usage_store;
 mod zen_sidecar;
 
 mod auto_refresh;
+mod cache_affinity;
+mod cache_warm;
 
 /// The generation of the global network proxy currently published by the
 /// application, or `0` when no proxy manager exists yet (direct transport).

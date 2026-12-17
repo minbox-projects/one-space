@@ -648,6 +648,14 @@ connection: close\r\n\r\n";
         return Ok(());
     }
 
+    // DeepSeek requests carry a static system/tools prefix that upstream
+    // implicit caches match. Hash it once per request for account affinity and
+    // cold-prefix coordination; other models keep the existing routing.
+    let cache_prefix = if cache_affinity::is_deepseek_model(requested.as_deref()) {
+        cache_affinity::cache_prefix(path, &body_value)
+    } else {
+        None
+    };
     // A probe-only request neither reads nor writes a session-affinity binding
     // and uses no session id. A model-pool request never uses session
     // affinity: identical session headers must not pin which candidate serves,
@@ -657,10 +665,15 @@ connection: close\r\n\r\n";
     } else {
         resolve_session_id_with_custom(&request.headers, &config.settings.custom_session_headers)
     };
-    let (ordered, bound_was_eligible) = if probe_only {
-        (Vec::new(), false)
+    let prefix_key = if probe_only || is_pool {
+        None
+    } else {
+        cache_prefix.as_ref().map(|prefix| prefix.key.as_str())
+    };
+    let (ordered, bound_was_eligible, prefix_bound_was_eligible) = if probe_only {
+        (Vec::new(), false, false)
     } else if let Some(ordered) = pool_ordered {
-        (ordered, false)
+        (ordered, false, false)
     } else {
         // The lookup, the shuffle and a first-request binding write share one
         // lock guard, which is released before any forwarding begins. A poisoned
@@ -669,18 +682,52 @@ connection: close\r\n\r\n";
         let SessionOrder {
             ordered,
             bound_provider_id,
+            prefix_bound_provider_id,
         } = session_affinity()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .resolve_order(session_id.as_deref(), requested.as_deref(), || {
-                weighted_candidates(&candidates, requested.as_deref(), protocol)
-            });
+            .resolve_order_with_prefix(
+                session_id.as_deref(),
+                requested.as_deref(),
+                prefix_key,
+                || weighted_candidates(&candidates, requested.as_deref(), protocol),
+            );
         // The reorder is a no-op when the bound provider is not one of this
         // request's eligible candidates, which forces the binding to be replaced.
         let bound_was_eligible = bound_provider_id
             .as_deref()
             .is_some_and(|id| candidates.iter().any(|provider| provider.id == id));
-        (ordered, bound_was_eligible)
+        let prefix_bound_was_eligible = prefix_bound_provider_id
+            .as_deref()
+            .is_some_and(|id| candidates.iter().any(|provider| provider.id == id));
+        (ordered, bound_was_eligible, prefix_bound_was_eligible)
+    };
+    // Cold-prefix coordination runs before the upstream attempt begins. The
+    // first concurrent request for an unwarmed shared prefix leads; siblings
+    // wait until its upstream accepts the request (first successful bytes or a
+    // completed 2xx response), then find that prefix cached.
+    let warm_scope = if probe_only || is_pool {
+        None
+    } else {
+        cache_prefix
+            .as_ref()
+            .filter(|prefix| prefix.bytes >= cache_affinity::MIN_PREFIX_BYTES)
+            .map(|prefix| {
+                format!(
+                    "{}\u{0}{}\u{0}{}\u{0}{}",
+                    requested.as_deref().unwrap_or_default().trim(),
+                    protocol.endpoint_path(),
+                    ordered
+                        .first()
+                        .map(|provider| provider.id.as_str())
+                        .unwrap_or_default(),
+                    prefix.key
+                )
+            })
+    };
+    let warm_lease = match warm_scope {
+        Some(scope) => cache_warm::acquire(scope).await,
+        None => cache_warm::WarmLease::none(),
     };
     // One entry per completed upstream attempt, owned by the connection handler
     // and borrowed by the forwarding future: dropping an in-flight attempt keeps
@@ -715,6 +762,7 @@ connection: close\r\n\r\n";
                     &mut writer,
                     Arc::clone(&suppress_writes),
                     Arc::clone(&downstream_started),
+                    warm_lease.clone(),
                 );
                 if is_messages_path(path) {
                     let mut native_writer = NativeHttpWriter::new(&mut gated);
@@ -767,6 +815,9 @@ connection: close\r\n\r\n";
                 )
                 .await;
                 let status = response.status;
+                if (200..300).contains(&status) {
+                    warm_lease.mark_ready();
+                }
                 let mut capture = response.capture.take().unwrap_or_default();
                 if is_pool && capture.result() == UsageResult::Success {
                     if let Ok(value) = serde_json::from_slice::<Value>(&response.body) {
@@ -828,10 +879,12 @@ connection: close\r\n\r\n";
                 session_affinity()
                     .lock()
                     .unwrap_or_else(|error| error.into_inner())
-                    .settle(
+                    .settle_with_prefix(
                         session_id.as_deref().unwrap_or_default(),
                         requested.as_deref().unwrap_or_default(),
+                        prefix_key,
                         bound_was_eligible,
+                        prefix_bound_was_eligible,
                         served,
                     );
             }

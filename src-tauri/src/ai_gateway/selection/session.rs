@@ -16,14 +16,18 @@ pub(in crate::ai_gateway) const SESSION_ID_HEADERS: [&str; 7] = [
     "x-session-id",
 ];
 
-/// Idle time after which a session binding is treated as absent. Recency is
-/// measured on `tokio::time::Instant`, so a paused-clock test can assert
-/// expiry without real waiting.
+/// Idle time after which a session or prefix binding is treated as absent.
+/// Recency is measured on `tokio::time::Instant`, so a paused-clock test can
+/// assert expiry without real waiting. Long-lived coding sessions keep one
+/// upstream account for a full day so their warm prefix cache is not discarded
+/// after a short pause.
 pub(in crate::ai_gateway) const SESSION_BINDING_IDLE_TIMEOUT: Duration =
-    Duration::from_secs(30 * 60);
+    Duration::from_secs(24 * 60 * 60);
 
-/// Maximum live bindings; the least recently used entry is evicted first.
-pub(in crate::ai_gateway) const SESSION_BINDING_CAPACITY: usize = 1024;
+/// Maximum live bindings per table; the least recently used entry is evicted
+/// first. Large enough to keep a day's active sessions and agent sub-sessions
+/// pinned without spilling to another account.
+pub(in crate::ai_gateway) const SESSION_BINDING_CAPACITY: usize = 4096;
 
 /// Consecutive misses after which a binding migrates to the serving provider.
 pub(in crate::ai_gateway) const SESSION_BINDING_MISS_THRESHOLD: u32 = 2;
@@ -72,6 +76,8 @@ pub(in crate::ai_gateway) struct SessionBinding {
 pub(in crate::ai_gateway) struct SessionOrder {
     pub(in crate::ai_gateway) ordered: Vec<GatewayUpstreamProvider>,
     pub(in crate::ai_gateway) bound_provider_id: Option<String>,
+    /// Provider bound to the request's static cache prefix, when one exists.
+    pub(in crate::ai_gateway) prefix_bound_provider_id: Option<String>,
 }
 
 /// One entry of [`SessionAffinityStore`].
@@ -90,6 +96,10 @@ struct SessionBindingEntry {
 #[derive(Debug, Default)]
 pub(in crate::ai_gateway) struct SessionAffinityStore {
     entries: HashMap<(String, String), SessionBindingEntry>,
+    /// Provider bindings keyed by static cache prefix hash plus trimmed local
+    /// model. All sessions that share a system/tools prefix converge on the
+    /// same account so its warm prefix cache is reused across sessions.
+    prefix_entries: HashMap<(String, String), SessionBindingEntry>,
 }
 
 impl SessionAffinityStore {
@@ -124,6 +134,7 @@ impl SessionAffinityStore {
     /// look the binding up, shuffle once, write the first-request binding and
     /// reorder a bound provider to the front. A request without a session or a
     /// non-empty trimmed model reads and writes nothing.
+    #[cfg(test)]
     pub(in crate::ai_gateway) fn resolve_order<F>(
         &mut self,
         session: Option<&str>,
@@ -133,42 +144,99 @@ impl SessionAffinityStore {
     where
         F: FnOnce() -> Vec<GatewayUpstreamProvider>,
     {
-        let session = session.filter(|value| !value.trim().is_empty());
+        self.resolve_order_with_prefix(session, model, None, shuffle)
+    }
+
+    /// Resolve the candidate order using both the client session binding and,
+    /// when supplied, the static cache-prefix binding. A new session adopts the
+    /// prefix's bound provider when it is currently eligible, so sessions that
+    /// share a warm system/tools prefix stay on one account. A header-less
+    /// request with a prefix key is also pinned by that prefix binding.
+    pub(in crate::ai_gateway) fn resolve_order_with_prefix<F>(
+        &mut self,
+        session: Option<&str>,
+        model: Option<&str>,
+        prefix: Option<&str>,
+        shuffle: F,
+    ) -> SessionOrder
+    where
+        F: FnOnce() -> Vec<GatewayUpstreamProvider>,
+    {
+        let cleaned_session = session.map(str::trim).filter(|value| !value.is_empty());
+        let cleaned_prefix = prefix.map(str::trim).filter(|value| !value.is_empty());
         let model = model.map(str::trim).filter(|value| !value.is_empty());
         let ordered = shuffle();
-        let (Some(session), Some(model)) = (session, model) else {
+        let (Some(model), Some(_)) = (model, cleaned_session.or(cleaned_prefix)) else {
             return SessionOrder {
                 ordered,
                 bound_provider_id: None,
+                prefix_bound_provider_id: None,
             };
         };
         self.prune_expired();
-        let key = (session.to_string(), model.to_string());
-        if let Some(entry) = self.entries.get_mut(&key) {
-            entry.last_used = Instant::now();
-            let bound_provider_id = entry.provider_id.clone();
-            let ordered = reorder_bound_first(
-                ordered,
-                Some(session),
-                Some(model),
-                Some(&bound_provider_id),
-            );
-            return SessionOrder {
-                ordered,
-                bound_provider_id: Some(bound_provider_id),
-            };
-        }
-        let Some(first) = ordered.first() else {
+        let Some(first_id) = ordered.first().map(|provider| provider.id.clone()) else {
             return SessionOrder {
                 ordered,
                 bound_provider_id: None,
+                prefix_bound_provider_id: None,
             };
         };
-        let provider_id = first.id.clone();
-        self.insert_binding(key, provider_id.clone());
+        let now = Instant::now();
+        let mut ordered = ordered;
+        let mut prefix_bound = None;
+        if let Some(prefix_key) = cleaned_prefix {
+            let key = (prefix_key.to_string(), model.to_string());
+            if let Some(entry) = self.prefix_entries.get_mut(&key) {
+                entry.last_used = now;
+                let bound = entry.provider_id.clone();
+                ordered = reorder_bound_first(
+                    ordered,
+                    Some(prefix_key),
+                    Some(model),
+                    Some(&bound),
+                );
+                prefix_bound = Some(bound);
+            } else {
+                self.insert_prefix_binding(key, first_id.clone(), now);
+                prefix_bound = Some(first_id.clone());
+            }
+        }
+        if let Some(session_key) = cleaned_session {
+            let key = (session_key.to_string(), model.to_string());
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.last_used = now;
+                let bound = entry.provider_id.clone();
+                ordered = reorder_bound_first(
+                    ordered,
+                    Some(session_key),
+                    Some(model),
+                    Some(&bound),
+                );
+                return SessionOrder {
+                    ordered,
+                    bound_provider_id: Some(bound),
+                    prefix_bound_provider_id: prefix_bound,
+                };
+            }
+            let prefix_usable = prefix_bound
+                .as_ref()
+                .is_some_and(|id| ordered.iter().any(|provider| provider.id == *id));
+            let chosen = if prefix_usable {
+                prefix_bound.clone().unwrap_or_else(|| first_id.clone())
+            } else {
+                first_id
+            };
+            self.insert_binding(key, chosen.clone(), now);
+            return SessionOrder {
+                ordered,
+                bound_provider_id: Some(chosen),
+                prefix_bound_provider_id: prefix_bound,
+            };
+        }
         SessionOrder {
             ordered,
-            bound_provider_id: Some(provider_id),
+            bound_provider_id: prefix_bound.clone(),
+            prefix_bound_provider_id: prefix_bound,
         }
     }
 
@@ -177,6 +245,7 @@ impl SessionAffinityStore {
     /// candidate is replaced immediately at zero misses; a different serving
     /// provider records one miss and migrates the binding at
     /// [`SESSION_BINDING_MISS_THRESHOLD`].
+    #[cfg(test)]
     pub(in crate::ai_gateway) fn settle(
         &mut self,
         session: &str,
@@ -184,32 +253,49 @@ impl SessionAffinityStore {
         bound_was_eligible: bool,
         served_provider_id: Option<&str>,
     ) {
+        self.settle_with_prefix(session, model, None, bound_was_eligible, false, served_provider_id);
+    }
+
+    pub(in crate::ai_gateway) fn settle_with_prefix(
+        &mut self,
+        session: &str,
+        model: &str,
+        prefix: Option<&str>,
+        bound_was_eligible: bool,
+        prefix_bound_was_eligible: bool,
+        served_provider_id: Option<&str>,
+    ) {
         let model = model.trim();
-        if session.trim().is_empty() || model.is_empty() {
-            return;
-        }
         let served = served_provider_id
             .map(str::trim)
             .filter(|value| !value.is_empty());
+        if model.is_empty() {
+            return;
+        }
         let Some(served) = served else {
             return;
         };
-        self.prune_expired();
-        let Some(entry) = self
-            .entries
-            .get_mut(&(session.to_string(), model.to_string()))
-        else {
+        if session.trim().is_empty()
+            && !prefix.is_some_and(|value| !value.trim().is_empty())
+        {
             return;
-        };
-        entry.last_used = Instant::now();
-        if !bound_was_eligible || entry.provider_id == served {
-            entry.provider_id = served.to_string();
-            entry.misses = 0;
-        } else {
-            entry.misses = entry.misses.saturating_add(1);
-            if entry.misses >= SESSION_BINDING_MISS_THRESHOLD {
-                entry.provider_id = served.to_string();
-                entry.misses = 0;
+        }
+        self.prune_expired();
+        let now = Instant::now();
+        if !session.trim().is_empty() {
+            if let Some(entry) = self
+                .entries
+                .get_mut(&(session.to_string(), model.to_string()))
+            {
+                settle_entry(entry, bound_was_eligible, served, now);
+            }
+        }
+        if let Some(prefix) = prefix.map(str::trim).filter(|value| !value.is_empty()) {
+            if let Some(entry) = self
+                .prefix_entries
+                .get_mut(&(prefix.to_string(), model.to_string()))
+            {
+                settle_entry(entry, prefix_bound_was_eligible, served, now);
             }
         }
     }
@@ -221,39 +307,108 @@ impl SessionAffinityStore {
         self.entries.len()
     }
 
+    #[cfg(test)]
+    pub(in crate::ai_gateway) fn prefix_live_len(&mut self) -> usize {
+        self.prune_expired();
+        self.prefix_entries.len()
+    }
+
+    #[cfg(test)]
+    pub(in crate::ai_gateway) fn lookup_prefix(
+        &mut self,
+        prefix: &str,
+        model: &str,
+    ) -> Option<SessionBinding> {
+        let model = model.trim();
+        if prefix.trim().is_empty() || model.is_empty() {
+            return None;
+        }
+        self.prune_expired();
+        let entry = self
+            .prefix_entries
+            .get_mut(&(prefix.trim().to_string(), model.to_string()))?;
+        entry.last_used = Instant::now();
+        Some(SessionBinding {
+            provider_id: entry.provider_id.clone(),
+            misses: entry.misses,
+        })
+    }
+
     /// Drop every entry idle for more than the timeout.
     fn prune_expired(&mut self) {
         let now = Instant::now();
-        self.entries.retain(|_, entry| {
-            now.duration_since(entry.last_used) <= SESSION_BINDING_IDLE_TIMEOUT
-        });
+        let expired = |entry: &SessionBindingEntry| {
+            now.duration_since(entry.last_used) > SESSION_BINDING_IDLE_TIMEOUT
+        };
+        self.entries.retain(|_, entry| !expired(entry));
+        self.prefix_entries.retain(|_, entry| !expired(entry));
     }
 
-    /// Insert a fresh binding, evicting the least recently used live entry when
-    /// the table is already full. Refreshing an existing key never evicts.
-    fn insert_binding(&mut self, key: (String, String), provider_id: String) {
+    /// Insert a fresh session binding, evicting the least recently used live
+    /// entry when the table is already full. Refreshing an existing key never
+    /// evicts.
+    fn insert_binding(
+        &mut self,
+        key: (String, String),
+        provider_id: String,
+        now: Instant,
+    ) {
         if !self.entries.contains_key(&key) && self.entries.len() >= SESSION_BINDING_CAPACITY {
-            self.evict_least_recently_used();
+            evict_least_recently_used(&mut self.entries);
         }
         self.entries.insert(
             key,
             SessionBindingEntry {
                 provider_id,
                 misses: 0,
-                last_used: Instant::now(),
+                last_used: now,
             },
         );
     }
 
-    fn evict_least_recently_used(&mut self) {
-        let oldest = self
-            .entries
-            .iter()
-            .min_by_key(|(_, entry)| entry.last_used)
-            .map(|(key, _)| key.clone());
-        if let Some(key) = oldest {
-            self.entries.remove(&key);
+    fn insert_prefix_binding(
+        &mut self,
+        key: (String, String),
+        provider_id: String,
+        now: Instant,
+    ) {
+        if !self.prefix_entries.contains_key(&key)
+            && self.prefix_entries.len() >= SESSION_BINDING_CAPACITY
+        {
+            evict_least_recently_used(&mut self.prefix_entries);
         }
+        self.prefix_entries.insert(
+            key,
+            SessionBindingEntry {
+                provider_id,
+                misses: 0,
+                last_used: now,
+            },
+        );
+    }
+}
+
+fn settle_entry(entry: &mut SessionBindingEntry, bound_was_eligible: bool, served: &str, now: Instant) {
+    entry.last_used = now;
+    if !bound_was_eligible || entry.provider_id == served {
+        entry.provider_id = served.to_string();
+        entry.misses = 0;
+    } else {
+        entry.misses = entry.misses.saturating_add(1);
+        if entry.misses >= SESSION_BINDING_MISS_THRESHOLD {
+            entry.provider_id = served.to_string();
+            entry.misses = 0;
+        }
+    }
+}
+
+fn evict_least_recently_used(entries: &mut HashMap<(String, String), SessionBindingEntry>) {
+    let oldest = entries
+        .iter()
+        .min_by_key(|(_, entry)| entry.last_used)
+        .map(|(key, _)| key.clone());
+    if let Some(key) = oldest {
+        entries.remove(&key);
     }
 }
 
