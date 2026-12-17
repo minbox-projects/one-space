@@ -1621,6 +1621,62 @@ describe("ModelListPanel 绑定后池行与来源行的档位隔离（binding）
       expect(offPeak).toHaveTextContent("00:30-08:30: 入 $0.05 / 出 $0.25");
     });
 
+    it("CNY 价格行以 ¥ 展示且明细单位为 ¥/1M tokens，USD 价格行仍为 $", async () => {
+      await i18n.changeLanguage("en");
+      const p1 = makeProvider({
+        id: "p1",
+        name: "Provider CNY",
+        mappings: [{ local_model: "cny-model", upstream_model: "upstream-cny" }],
+      });
+      const p2 = makeProvider({
+        id: "p2",
+        name: "Provider USD",
+        mappings: [{ local_model: "usd-model", upstream_model: "upstream-usd" }],
+      });
+      const prices = [
+        {
+          provider_id: "p1",
+          upstream_model: "upstream-cny",
+          currency: "CNY" as const,
+          input: 2,
+          output: 8,
+          cache_read: 0.5,
+          cache_write: 0,
+        },
+        {
+          provider_id: "p2",
+          upstream_model: "upstream-usd",
+          input: 1,
+          output: 4,
+          cache_read: 0,
+          cache_write: 0,
+        },
+      ];
+
+      renderWithProviders(
+        <ModelListPanel providers={[p1, p2]} prices={prices} />,
+      );
+
+      const rows = screen.getAllByTestId("ai-gateway-model-list-upstream");
+      const cny = rows.find(
+        (row) =>
+          within(row).getByTestId("ai-gateway-model-list-upstream-provider")
+            .textContent === "Provider CNY",
+      )!;
+      const usd = rows.find(
+        (row) =>
+          within(row).getByTestId("ai-gateway-model-list-upstream-provider")
+            .textContent === "Provider USD",
+      )!;
+
+      expect(
+        within(cny).getByTestId("ai-gateway-model-list-base-price"),
+      ).toHaveTextContent("Pricing: In ¥2 / Out ¥8 · Cache read ¥0.5");
+      expect(
+        within(usd).getByTestId("ai-gateway-model-list-base-price"),
+      ).toHaveTextContent("Pricing: In $1 / Out $4");
+    });
+
     it("模型池候选模型正确显示各自来源的计价", async () => {
       await i18n.changeLanguage("en");
       const p1 = makeProvider({

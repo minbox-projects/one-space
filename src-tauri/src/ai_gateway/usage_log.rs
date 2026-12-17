@@ -21,8 +21,8 @@ pub use pricing::{compute_cost, compute_cost_at_time, is_off_peak};
 
 #[allow(unused_imports)]
 pub use records::{
-    validate_retention_days, NativeReasoningSnapshot, UsageBucketRow, UsageCostBreakdown,
-    UsageLogGroupRow, UsageLogRecord, UsageLogsPage, UsageMetrics, UsageModelRow,
+    validate_retention_days, CurrencyAmounts, NativeReasoningSnapshot, UsageBucketRow,
+    UsageCostBreakdown, UsageLogGroupRow, UsageLogRecord, UsageLogsPage, UsageMetrics, UsageModelRow,
     UsageProviderModelRow, UsageProviderRow, UsageProviderStatsRow, UsageResult, UsageStats,
     UsageTokens, UnpricedUsageItem,
 };

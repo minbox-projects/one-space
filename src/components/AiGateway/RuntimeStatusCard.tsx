@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 import {
   aggregateModels,
+  formatCurrencyAmounts,
   formatGatewayTokens,
-  formatUsageCurrency,
   localAnthropicMessagesUrl,
   localBaseUrl,
   type GatewayConfig,
@@ -81,7 +81,10 @@ export function RuntimeStatusCard({
   // 3. 今日用量与消耗
   const todayRequests = todayStats?.request_count ?? 0;
   const todayTokens = todayStats?.total_tokens ?? 0;
-  const todayAmount = todayStats?.amount ?? 0;
+  const todayAmounts = todayStats?.amounts;
+  const todayHasCost =
+    (todayAmounts?.USD ?? 0) > 0 || (todayAmounts?.CNY ?? 0) > 0;
+  const todayCostText = formatCurrencyAmounts(todayAmounts);
 
   return (
     <section
@@ -430,10 +433,10 @@ export function RuntimeStatusCard({
             </span>
           </div>
           <div className="mt-1 text-[11px] text-muted-foreground truncate">
-            {todayAmount > 0
+            {todayHasCost
               ? t("aiGatewayTodayCost", {
-                  amount: formatUsageCurrency(todayAmount),
-                  defaultValue: `Cost: ${formatUsageCurrency(todayAmount)}`,
+                  amount: todayCostText,
+                  defaultValue: `Cost: ${todayCostText}`,
                 })
               : t("aiGatewayTodayNoCost", "No price configured")}
           </div>

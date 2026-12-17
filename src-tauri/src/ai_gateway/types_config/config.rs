@@ -42,8 +42,10 @@ use super::terminal::TerminalSyncRecord;
 /// local aliases of the built-in `qianfan-token-plan-openai` template with the
 /// shared upstream model ids in its persisted snapshot, its bound providers and
 /// the pools that reference them, skipping a rename that would collide with an
-/// existing local id in the same provider.
-pub const GATEWAY_CONFIG_SCHEMA_VERSION: u32 = 11;
+/// existing local id in the same provider. Version 12 adds the `currency` field
+/// to persisted `model_prices` rows and `provider_templates[].template.models[]`
+/// entries, stamping missing rows as `USD` without converting any numeric rate.
+pub const GATEWAY_CONFIG_SCHEMA_VERSION: u32 = 12;
 
 /// Persisted AI Gateway configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]

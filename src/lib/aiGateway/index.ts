@@ -5,6 +5,7 @@ export * from "./providers";
 export * from "./context";
 export * from "./aggregation";
 export * from "./prices";
+export * from "./currency";
 export * from "./usage";
 export * from "./modelPools";
 export * from "./templates";

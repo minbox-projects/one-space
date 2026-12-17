@@ -21,7 +21,7 @@
 use super::{make_temp_dir, rfc3339_millis, sample_attempt_record, sample_record, tokens};
 use crate::ai_gateway::{
     clear_usage_clock_for_test, resolve_explicit_day, resolve_range, set_usage_clock_for_test,
-    LogFilter, ProviderDailyEntry, ProviderDayCoverage, ProviderUsageHistory,
+    Currency, LogFilter, ProviderDailyEntry, ProviderDayCoverage, ProviderUsageHistory,
     ProviderUsageIdentity, TimeRange, UsageAccounting, UsageLogEntry, UsageLogStore, UsageResult,
     UsageTokens, USAGE_LOG_PAGE_SIZE,
 };
@@ -419,7 +419,7 @@ fn provider_history_calendar_classifies_retained_unavailable_and_covered_zero() 
         cumulative.request_count, 2,
         "cumulative excludes unavailable dates"
     );
-    assert!((cumulative.amount - 0.7).abs() < 1e-9);
+    assert!((cumulative.amounts.usd - 0.7).abs() < 1e-9);
 }
 
 /// AC-002: first use today yields exactly one ongoing daily bucket, and UTC+8
@@ -679,7 +679,7 @@ fn provider_history_metrics_reconcile_and_survive_detail_cleanup() {
     assert_eq!(daily.cache_write_tokens, 0);
     assert_eq!(daily.output_tokens, 9);
     assert_eq!(daily.total_tokens, 32);
-    assert!((daily.amount - 1.1).abs() < 1e-9, "stored amounts are summed as recorded");
+    assert!((daily.amounts.usd - 1.1).abs() < 1e-9, "stored amounts are summed as recorded");
     assert_eq!(daily.unpriced_count, 2);
     assert_eq!(daily.cache_hit_tokens, 2);
     assert_eq!(daily.cache_eligible_tokens, 15);
@@ -695,7 +695,7 @@ fn provider_history_metrics_reconcile_and_survive_detail_cleanup() {
     assert_eq!(cumulative.cache_write_tokens, 4);
     assert_eq!(cumulative.output_tokens, 12);
     assert_eq!(cumulative.total_tokens, 43);
-    assert!((cumulative.amount - 1.4).abs() < 1e-9);
+    assert!((cumulative.amounts.usd - 1.4).abs() < 1e-9);
     assert_eq!(cumulative.unpriced_count, 2);
     assert_eq!(cumulative.cache_hit_tokens, 2);
     assert_eq!(cumulative.cache_eligible_tokens, 27);
@@ -1182,4 +1182,104 @@ fn provider_usage_identities_keep_equal_names_distinct_and_latest_recorded_name(
         2,
         "renamed records stay one series"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Multi-currency provider summaries (append path)
+// ---------------------------------------------------------------------------
+
+/// Rows of the same provider/day in different currencies create separate summary
+/// rows, merge into one per-day history entry with per-currency amounts, and
+/// accumulate per-currency amounts independently across the calendar.
+#[test]
+fn provider_history_mixed_currency_same_day_splits_and_accumulates_amounts() {
+    let fixture = pinned_store("provider-mixed-currency", "2026-09-10T10:00:00+08:00");
+    let store = &fixture.store;
+    let day_one = rfc3339_millis("2026-09-10T11:00:00+08:00");
+    let day_two = rfc3339_millis("2026-09-11T11:00:00+08:00");
+
+    let day_one_usd = terminal(
+        day_one,
+        "local-a",
+        "remote-a",
+        "alpha",
+        "Alpha",
+        UsageResult::Success,
+        Some(1.0),
+        tokens(2, 0, 0, 1),
+    );
+    let mut day_one_cny = terminal(
+        day_one + 1_000,
+        "local-a",
+        "remote-c",
+        "alpha",
+        "Alpha",
+        UsageResult::Success,
+        Some(2.5),
+        tokens(3, 0, 0, 2),
+    );
+    day_one_cny.record.currency = Currency::Cny;
+    let day_two_usd = terminal(
+        day_two,
+        "local-a",
+        "remote-a",
+        "alpha",
+        "Alpha",
+        UsageResult::Success,
+        Some(0.25),
+        tokens(1, 0, 0, 1),
+    );
+    append(store, &[day_one_usd, day_one_cny, day_two_usd], 365);
+
+    // The summary table keeps one row per (provider, day, currency).
+    let raw = rusqlite::Connection::open(fixture.dir.join("ai_gateway_usage.db"))
+        .expect("open raw usage db");
+    let mut statement = raw
+        .prepare(
+            "SELECT currency, amount FROM provider_daily_usage \
+             WHERE provider_id = 'alpha' AND day = '2026-09-10' ORDER BY currency ASC",
+        )
+        .expect("prepare summary query");
+    let rows: Vec<(String, f64)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("query summary rows")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("collect summary rows");
+    assert_eq!(
+        rows,
+        vec![("CNY".to_string(), 2.5), ("USD".to_string(), 1.0)],
+        "same provider/day currencies stay separate summary rows"
+    );
+    drop(statement);
+    drop(raw);
+
+    let now = rfc3339_millis("2026-09-11T12:00:00+08:00");
+    let history = store
+        .provider_usage_history("alpha", now)
+        .expect("mixed-currency history");
+    assert_calendar(&history, "2026-09-10", "2026-09-11");
+
+    let first = *metrics(day(&history, "2026-09-10"));
+    assert_eq!(first.request_count, 2, "both currency rows merge into one day");
+    assert_eq!(first.total_tokens, 8);
+    assert!((first.amounts.usd - 1.0).abs() < 1e-9);
+    assert!((first.amounts.cny - 2.5).abs() < 1e-9);
+
+    let second = *metrics(day(&history, "2026-09-11"));
+    assert_eq!(second.request_count, 1);
+    assert!((second.amounts.usd - 0.25).abs() < 1e-9);
+    assert_eq!(second.amounts.cny, 0.0);
+
+    let cumulative = history.cumulative.expect("cumulative");
+    assert_eq!(cumulative.request_count, 3);
+    assert!((cumulative.amounts.usd - 1.25).abs() < 1e-9);
+    assert!((cumulative.amounts.cny - 2.5).abs() < 1e-9);
+
+    // Multiple currency rows per provider/day still resolve one identity.
+    let identities = store
+        .provider_usage_identities(&[("alpha".to_string(), "Alpha Current".to_string())])
+        .expect("provider identities");
+    let alpha = identity(&identities, "alpha");
+    assert_eq!(alpha.provider_name, "Alpha Current");
+    assert!(alpha.has_usage);
 }

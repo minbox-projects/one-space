@@ -1,3 +1,4 @@
+import { DEFAULT_CURRENCY, normalizeCurrency } from "./currency";
 import type {
   ContextPriceTier,
   GatewayPriceDraft,
@@ -55,6 +56,7 @@ export function priceRowToDraft(
     return {
       id: idPrefix,
       upstream_model: upstreamModel,
+      currency: DEFAULT_CURRENCY,
       input: "",
       cache_read: "",
       cache_write: "",
@@ -75,6 +77,7 @@ export function priceRowToDraft(
   return {
     id: idPrefix,
     upstream_model: price.upstream_model,
+    currency: normalizeCurrency(price.currency),
     input: String(price.input),
     cache_read: String(price.cache_read),
     cache_write: String(price.cache_write),
@@ -128,6 +131,7 @@ export function draftToPriceRow(draft: GatewayPriceDraft): ModelPrice | null {
 
   const row: ModelPrice = {
     upstream_model: upstreamModel,
+    currency: normalizeCurrency(draft.currency),
     input: parsePriceNumber(draft.input),
     cache_read: parsePriceNumber(draft.cache_read),
     cache_write: parsePriceNumber(draft.cache_write),

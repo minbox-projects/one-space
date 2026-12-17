@@ -381,6 +381,55 @@ describe("ProviderDetailDialog 模型映射", () => {
     expect(valueOf("ai-gateway-price-1-input")).toBe("0");
   });
 
+  it("provider_dialog_round_trips_cny_price_and_currency_switch_preserves_numbers", async () => {
+    const user = userEvent.setup();
+    const provider = makeProvider({
+      mappings: [{ local_model: "local-a", upstream_model: "remote-a" }],
+    });
+    const storedCny: ModelPrice = {
+      provider_id: "p1",
+      upstream_model: "remote-a",
+      currency: "CNY",
+      input: 2.5,
+      cache_read: 0,
+      cache_write: 0,
+      output: 10,
+    };
+    const { onSave, unmount } = renderProviderDialog({
+      provider,
+      prices: [storedCny],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    let savedPrices = onSave.mock.calls[0][1] as ModelPrice[];
+    expect(savedPrices.find((row) => row.upstream_model === "remote-a")).toMatchObject({
+      currency: "CNY",
+      input: 2.5,
+      output: 10,
+    });
+    unmount();
+
+    const second = renderProviderDialog({ provider, prices: savedPrices });
+    await user.click(screen.getByTestId("ai-gateway-mapping-expand-0"));
+    expect(screen.getByTestId("ai-gateway-price-0-currency-cny")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByText("Price (CNY / million tokens)")).toBeInTheDocument();
+    expect(valueOf("ai-gateway-price-0-input")).toBe("2.5");
+
+    await user.click(screen.getByTestId("ai-gateway-price-0-currency-usd"));
+    expect(valueOf("ai-gateway-price-0-input")).toBe("2.5");
+    expect(valueOf("ai-gateway-price-0-output")).toBe("10");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    savedPrices = second.onSave.mock.calls[0][1] as ModelPrice[];
+    expect(savedPrices.find((row) => row.upstream_model === "remote-a")).toMatchObject({
+      currency: "USD",
+      input: 2.5,
+      output: 10,
+    });
+  });
+
   it("provider_dialog_shared_upstream_model_uses_one_draft", async () => {
     const user = userEvent.setup();
     const provider = makeProvider({

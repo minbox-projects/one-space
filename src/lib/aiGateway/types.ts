@@ -373,8 +373,8 @@ export interface UsageMetrics {
   cache_write_tokens: number;
   output_tokens: number;
   total_tokens: number;
-  /** Sum of already-priced record amounts in scope. */
-  amount: number;
+  /** Per-currency sums in scope; never cross-summed. */
+  amounts: CurrencyAmounts;
   /** Records with no matching price row in scope. */
   unpriced_count: number;
   /** Backend-owned cache hit numerator in scope. */
@@ -440,6 +440,7 @@ export interface UsageStats extends UsageMetrics {
 export type UsageLogResult = "success" | "failure";
 
 
+/** Rates and costs are in the owning record's currency. */
 export interface UsageCostBreakdown {
   input_price: number;
   output_price: number;
@@ -467,6 +468,8 @@ export interface UsageLogRecord {
   output_tokens: number;
   total_tokens: number;
   amount: number | null;
+  /** Record currency; absent means legacy USD rows. */
+  currency?: Currency;
   /** Record-time pricing details; absent for legacy or unpriced rows. */
   cost_breakdown?: UsageCostBreakdown | null;
   duration_ms: number;
@@ -629,12 +632,23 @@ export interface ProviderUsageHistory {
 }
 
 
+/** Currency a price row or usage amount is denominated in. */
+export type Currency = "USD" | "CNY";
+
+
+/** Per-currency sums; never cross-summed. */
+export interface CurrencyAmounts {
+  USD: number;
+  CNY: number;
+}
+
+
 export interface OffPeakPrice {
   /** "HH:mm" 24-hour string in UTC+8, e.g. "00:30" */
   start_time: string;
   /** "HH:mm" 24-hour string in UTC+8, e.g. "08:30" */
   end_time: string;
-  /** USD per million tokens in off-peak hours */
+  /** Rates in the owning price row currency, per million tokens. */
   input: number;
   cache_read: number;
   cache_write: number;
@@ -647,6 +661,7 @@ export interface OffPeakPrice {
 export interface ContextPriceTier {
   /** Upper bound of context tokens (inclusive). null/undefined indicates unbounded / fallback (e.g. > 100K). */
   max_context?: number | null;
+  /** Rates in the owning price row currency, per million tokens. */
   input: number;
   cache_read: number;
   cache_write: number;
@@ -658,7 +673,9 @@ export interface ContextPriceTier {
 export interface ModelPrice {
   provider_id?: string | null;
   upstream_model: string;
-  /** USD per million tokens. */
+  /** Owning currency for every rate on this row; absent means legacy USD. */
+  currency?: Currency;
+  /** Rate in the row currency, per million tokens. */
   input: number;
   cache_read: number;
   cache_write: number;
@@ -696,6 +713,7 @@ export type GatewayPriceDraftOffPeak = {
 export type GatewayPriceDraft = {
   id: string;
   upstream_model: string;
+  currency: Currency;
   input: string;
   cache_read: string;
   cache_write: string;
@@ -942,6 +960,8 @@ export interface GatewayProviderTemplateModel {
   display_name?: string | null;
   protocol?: GatewayUpstreamProtocol | null;
   enabled: boolean;
+  /** Price currency; absent means legacy USD. */
+  currency?: Currency;
   input?: number;
   cache_read?: number;
   cache_write?: number;

@@ -20,10 +20,9 @@ use crate::ai_gateway::runtime_http::{attempt_non_streaming, CONFIG_UPDATE_EVENT
 use crate::ai_gateway::selection::{find_key_probe_candidate, select_usable_key};
 use crate::ai_gateway::storage::{config_path, modify_config, read_config, write_config};
 use crate::ai_gateway::types_config::{
-    GatewayConfig, GatewayKey, GatewayUpstreamProvider, KeyFailureKind, ModelMapping, ModelPrice,
-    UpstreamKey,
-};
-use crate::ai_gateway::{UsageResult, AI_GATEWAY_CONFIG_UPDATED_EVENT};
+    Currency, GatewayConfig, GatewayKey, GatewayUpstreamProvider, KeyFailureKind, ModelMapping,
+    ModelPrice, UpstreamKey,
+};use crate::ai_gateway::{UsageResult, AI_GATEWAY_CONFIG_UPDATED_EVENT};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -486,6 +485,7 @@ fn daily_reset_due_scan_recovers_due_marks_and_emits_after_persisting() {
     config.model_prices.push(ModelPrice {
         provider_id: Some("p-mixed".to_string()),
         upstream_model: "remote-due".to_string(),
+        currency: Currency::Usd,
         input: 1.5,
         cache_read: 0.0,
         cache_write: 0.0,

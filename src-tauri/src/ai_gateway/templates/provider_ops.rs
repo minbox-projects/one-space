@@ -121,6 +121,7 @@ pub fn apply_create_provider_from_template(
             next.model_prices.push(ModelPrice {
                 provider_id: Some(provider_id.clone()),
                 upstream_model: model.upstream_model.clone(),
+                currency: model.currency,
                 input: model.input,
                 cache_read: model.cache_read,
                 cache_write: model.cache_write,

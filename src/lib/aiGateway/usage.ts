@@ -1,4 +1,12 @@
-import type { UsageGroupBy, UsageLogResult, UsageMetrics, UsageRangeKey } from "./types";
+import { currencySymbol } from "./currency";
+import type {
+  Currency,
+  CurrencyAmounts,
+  UsageGroupBy,
+  UsageLogResult,
+  UsageMetrics,
+  UsageRangeKey,
+} from "./types";
 
 export const USAGE_RANGE_KEYS: readonly UsageRangeKey[] = [
   "today",
@@ -53,10 +61,42 @@ export function formatUsageAmount(amount: number | null | undefined): string {
 }
 
 
-/** Format an amount with 4 decimals and USD currency symbol ($); missing amounts render as `—`. */
-export function formatUsageCurrency(amount: number | null | undefined): string {
+/** Format an amount with 4 decimals in the given currency; missing amounts render as `—`. */
+export function formatUsageCurrency(
+  amount: number | null | undefined,
+  currency: Currency = "USD",
+): string {
   const formatted = formatUsageAmount(amount);
-  return formatted === "—" ? "—" : `$${formatted}`;
+  return formatted === "—" ? "—" : `${currencySymbol(currency)}${formatted}`;
+}
+
+function trimAmountZeros(formatted: string): string {
+  if (formatted === "—") return formatted;
+  return formatted.replace(/\.?0+$/, "") || "0";
+}
+
+/**
+ * Format per-currency amounts side by side without converting or cross-summing
+ * them (USD then CNY, joined by ` · `). Missing amounts render as `—`; both zero
+ * renders `0.0000` (or `0` when trimming padded zeros).
+ */
+export function formatCurrencyAmounts(
+  amounts: CurrencyAmounts | null | undefined,
+  options?: { trimTrailingZeros?: boolean },
+): string {
+  if (amounts === null || amounts === undefined) return "—";
+  const trim = Boolean(options?.trimTrailingZeros);
+  const parts: string[] = [];
+  for (const currency of ["USD", "CNY"] as const) {
+    const value = amounts[currency];
+    if (value === 0) continue;
+    const formatted = formatUsageAmount(value);
+    parts.push(
+      `${currencySymbol(currency)}${trim ? trimAmountZeros(formatted) : formatted}`,
+    );
+  }
+  if (parts.length === 0) return trim ? "0" : "0.0000";
+  return parts.join(" · ");
 }
 
 
@@ -218,7 +258,7 @@ export function isUnpricedOnly(
 /** Amount cell for a usage-analysis row (`—` when fully unpriced). */
 export function formatUsageRowAmount(metrics: UsageMetrics): string {
   if (isUnpricedOnly(metrics)) return "—";
-  return formatUsageAmount(metrics.amount);
+  return formatCurrencyAmounts(metrics.amounts);
 }
 
 

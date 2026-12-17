@@ -1,7 +1,8 @@
 //! Model-list source parsing and template model fetching.
 
 use super::super::types_config::{
-    ContextPriceTier, ProviderTemplate, ProviderTemplateModel, SyncStrategy, UpstreamProtocol,
+    ContextPriceTier, Currency, ProviderTemplate, ProviderTemplateModel, SyncStrategy,
+    UpstreamProtocol,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use std::time::Duration;
 fn resolve_source_pricing_rates(
     object: &serde_json::Map<String, Value>,
     previous: Option<&ProviderTemplateModel>,
-) -> (f64, f64, f64, f64) {
+) -> ((f64, f64, f64, f64), bool) {
     if let Some(pricing) = object.get("pricing").and_then(Value::as_object) {
         let input = pricing
             .get("inputCost")
@@ -31,25 +32,31 @@ fn resolve_source_pricing_rates(
             .and_then(Value::as_f64);
         if input.is_some() || output.is_some() || cache_read.is_some() || cache_write.is_some() {
             return (
-                input.unwrap_or(0.0),
-                cache_read.unwrap_or(0.0),
-                cache_write.unwrap_or(0.0),
-                output.unwrap_or(0.0),
+                (
+                    input.unwrap_or(0.0),
+                    cache_read.unwrap_or(0.0),
+                    cache_write.unwrap_or(0.0),
+                    output.unwrap_or(0.0),
+                ),
+                true,
             );
         }
     }
     (
-        previous.map(|model| model.input).unwrap_or(0.0),
-        previous.map(|model| model.cache_read).unwrap_or(0.0),
-        previous.map(|model| model.cache_write).unwrap_or(0.0),
-        previous.map(|model| model.output).unwrap_or(0.0),
+        (
+            previous.map(|model| model.input).unwrap_or(0.0),
+            previous.map(|model| model.cache_read).unwrap_or(0.0),
+            previous.map(|model| model.cache_write).unwrap_or(0.0),
+            previous.map(|model| model.output).unwrap_or(0.0),
+        ),
+        false,
     )
 }
 
 fn resolve_source_context_tiers(
     object: &serde_json::Map<String, Value>,
     previous: Option<&ProviderTemplateModel>,
-) -> Vec<ContextPriceTier> {
+) -> (Vec<ContextPriceTier>, bool) {
     let raw_tiers = object
         .get("pricing")
         .and_then(Value::as_object)
@@ -106,12 +113,15 @@ fn resolve_source_context_tiers(
             });
         }
         if !tiers.is_empty() {
-            return tiers;
+            return (tiers, true);
         }
     }
-    previous
-        .map(|model| model.context_tiers.clone())
-        .unwrap_or_default()
+    (
+        previous
+            .map(|model| model.context_tiers.clone())
+            .unwrap_or_default(),
+        false,
+    )
 }
 /// outside `[A-Za-z0-9.]` become single spaces, edge dots are trimmed, and a
 /// leading lowercase ASCII letter of each word is upper-cased. Keeping `.`
@@ -668,6 +678,9 @@ pub(super) fn parse_model_list_source(
                 display_name,
                 protocol: previous_model.and_then(|model| model.protocol),
                 enabled: previous_model.map(|model| model.enabled).unwrap_or(true),
+                currency: previous_model
+                    .map(|model| model.currency)
+                    .unwrap_or_default(),
                 input: previous_model.map(|model| model.input).unwrap_or(0.0),
                 cache_read: previous_model.map(|model| model.cache_read).unwrap_or(0.0),
                 cache_write: previous_model.map(|model| model.cache_write).unwrap_or(0.0),
@@ -778,15 +791,24 @@ pub(super) fn parse_model_list_source(
         };
         let context_window =
             resolve_source_context_window(object, &identifier, previous_model)?;
-        let (input, cache_read, cache_write, output) =
+        let ((input, cache_read, cache_write, output), source_declared_rates) =
             resolve_source_pricing_rates(object, previous_model);
-        let context_tiers = resolve_source_context_tiers(object, previous_model);
+        let (context_tiers, source_declared_tiers) =
+            resolve_source_context_tiers(object, previous_model);
+        let currency = if source_declared_rates || source_declared_tiers {
+            Currency::Usd
+        } else {
+            previous_model
+                .map(|model| model.currency)
+                .unwrap_or_default()
+        };
         merged.push(ProviderTemplateModel {
             upstream_model: identifier,
             local_model,
             display_name,
             protocol: protocol.or_else(|| previous_model.and_then(|model| model.protocol)),
             enabled: previous_model.map(|model| model.enabled).unwrap_or(true),
+            currency,
             input,
             cache_read,
             cache_write,

@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import i18n from "@/i18n";
 import {
   Activity,
   ArrowDownLeft,
@@ -27,8 +26,8 @@ import {
 import {
   aiGatewayGetConfig,
   aiGatewayUsageStats,
+  formatCurrencyAmounts,
   formatGatewayTokens,
-  formatUsageAmount,
   formatUsageRowAmount,
   USAGE_RANGE_KEYS,
   type GatewayUpstreamProvider,
@@ -42,29 +41,12 @@ import {
 import { errorToMessage } from "@/lib/messages";
 import { SelectDropdown } from "./SelectDropdown";
 import { RANGE_LABEL_FALLBACKS, RANGE_LABEL_KEYS } from "./gatewayShared";
-
-const countFormatters = new Map<string, Intl.NumberFormat>();
-
-function formatCount(value: number): string {
-  const locale = i18n.resolvedLanguage ?? i18n.language ?? "en";
-  let formatter = countFormatters.get(locale);
-  if (!formatter) {
-    formatter = new Intl.NumberFormat(locale);
-    countFormatters.set(locale, formatter);
-  }
-  return formatter.format(value);
-}
-
-/** Render the backend-owned rate as-is; a missing (null) rate shows an em dash. */
-function formatCacheHitRate(rate: number | null): string {
-  if (rate === null) return "—";
-  return `${Math.round(rate)}%`;
-}
-
-/** Coverage is eligible requests / successful requests. */
-function formatCacheCoverage(eligible: number, successful: number): string {
-  return `${formatCount(eligible)} / ${formatCount(successful)}`;
-}
+import { UsageAnalysisRow } from "./UsageAnalysisRow";
+import {
+  formatCacheCoverage,
+  formatCacheHitRate,
+  formatCount,
+} from "./usageStatsFormat";
 
 type TrendMetric = "tokens" | "requests" | "cost";
 
@@ -97,95 +79,6 @@ function formatBucketTooltip(
     `${t("aiGatewayUsageCacheWrite", "Cache write")}: ${formatGatewayTokens(bucket.cache_write_tokens)}`,
     `${t("aiGatewayUsageOutput", "Output")}: ${formatGatewayTokens(bucket.output_tokens)}`,
   ].join("\n");
-}
-
-function UsageAnalysisRow({
-  label,
-  metrics,
-  indent = false,
-  sharePercent,
-  badge,
-  testId,
-  cacheHitTestId,
-}: {
-  label: string;
-  metrics: UsageMetrics;
-  indent?: boolean;
-  sharePercent?: number;
-  badge?: React.ReactNode;
-  testId?: string;
-  cacheHitTestId?: string;
-}) {
-  const { t } = useTranslation();
-  const cacheHitText = formatCacheHitRate(metrics.cache_hit_rate_percent);
-  const coverageText = formatCacheCoverage(
-    metrics.cache_rate_eligible_count,
-    metrics.successful_request_count,
-  );
-
-  return (
-    <tr
-      className="border-t"
-      data-testid={testId ?? (indent ? "ai-gateway-usage-provider-row" : "ai-gateway-usage-model-row")}
-    >
-      <td className={`px-3 py-2 ${indent ? "pl-8 text-muted-foreground" : "font-medium"}`}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="truncate">{label}</span>
-            {badge}
-          </div>
-          {sharePercent !== undefined && (
-            <div
-              className="flex items-center shrink-0"
-              title={`${t("aiGatewayUsageShare", "Share")}: ${Math.round(sharePercent)}%`}
-              aria-label={`${Math.round(sharePercent)}%`}
-              data-testid="ai-gateway-usage-share-bar"
-            >
-              <div className="h-1.5 w-14 rounded-full bg-muted/80 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all ${
-                    indent ? "bg-primary/50" : "bg-primary"
-                  }`}
-                  style={{ width: `${Math.min(100, Math.max(0, sharePercent))}%` }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      </td>
-      <td className="px-3 py-2 text-right">{formatCount(metrics.request_count)}</td>
-      <td className="px-3 py-2 text-right" title={formatCount(metrics.total_tokens)}>
-        {formatGatewayTokens(metrics.total_tokens)}
-      </td>
-      <td className="px-3 py-2 text-right" title={formatCount(metrics.input_tokens)}>
-        {formatGatewayTokens(metrics.input_tokens)}
-      </td>
-      <td className="px-3 py-2 text-right" title={formatCount(metrics.cache_read_tokens)}>
-        {formatGatewayTokens(metrics.cache_read_tokens)}
-      </td>
-      <td className="px-3 py-2 text-right" title={formatCount(metrics.output_tokens)}>
-        {formatGatewayTokens(metrics.output_tokens)}
-      </td>
-      <td
-        className="px-3 py-2 text-right"
-        title={
-          metrics.cache_eligible_tokens > 0
-            ? `${formatGatewayTokens(metrics.cache_hit_tokens)} / ${formatGatewayTokens(metrics.cache_eligible_tokens)}`
-            : undefined
-        }
-        data-testid={
-          cacheHitTestId ??
-          (indent
-            ? "ai-gateway-usage-provider-cache-hit"
-            : "ai-gateway-usage-model-cache-hit")
-        }
-      >
-        <span className="font-medium">{cacheHitText}</span>
-        <span className="ml-1 text-[10px] text-muted-foreground">{coverageText}</span>
-      </td>
-      <td className="px-3 py-2 text-right">{formatUsageRowAmount(metrics)}</td>
-    </tr>
-  );
 }
 
 function UsageStatsPanelComponent({
@@ -261,23 +154,19 @@ function UsageStatsPanelComponent({
   const buckets = useMemo(() => (stats ? selectBuckets(stats) : []), [stats]);
 
   const peakBucket = useMemo(() => {
-    if (buckets.length === 0) return null;
+    if (buckets.length === 0 || trendMetric === "cost") return null;
     return buckets.reduce((prev, curr) => {
       if (trendMetric === "tokens") {
         return curr.total_tokens > prev.total_tokens ? curr : prev;
       }
-      if (trendMetric === "requests") {
-        return curr.request_count > prev.request_count ? curr : prev;
-      }
-      return curr.amount > prev.amount ? curr : prev;
+      return curr.request_count > prev.request_count ? curr : prev;
     }, buckets[0]);
   }, [buckets, trendMetric]);
 
   const peakValue = useMemo(() => {
     if (!peakBucket) return 0;
-    if (trendMetric === "tokens") return peakBucket.total_tokens;
     if (trendMetric === "requests") return peakBucket.request_count;
-    return peakBucket.amount;
+    return peakBucket.total_tokens;
   }, [peakBucket, trendMetric]);
 
   const maxMetricVal = useMemo(() => {
@@ -288,8 +177,56 @@ function UsageStatsPanelComponent({
     if (trendMetric === "requests") {
       return Math.max(1, ...buckets.map((b) => b.request_count));
     }
-    return Math.max(0.0001, ...buckets.map((b) => b.amount));
+    return 1;
   }, [buckets, trendMetric]);
+
+  // Cost peaks are tracked per currency so USD and CNY values are never
+  // compared with or summed against each other.
+  const costPeaks = useMemo(() => {
+    if (trendMetric !== "cost" || buckets.length === 0) return [];
+    const peaks: Array<{
+      currency: "USD" | "CNY";
+      bucket: UsageBucket;
+      value: number;
+    }> = [];
+    for (const currency of ["USD", "CNY"] as const) {
+      let best: UsageBucket | null = null;
+      let bestValue = 0;
+      for (const bucket of buckets) {
+        const value = bucket.amounts[currency];
+        if (value > bestValue) {
+          best = bucket;
+          bestValue = value;
+        }
+      }
+      if (best && bestValue > 0) {
+        peaks.push({ currency, bucket: best, value: bestValue });
+      }
+    }
+    return peaks;
+  }, [buckets, trendMetric]);
+
+  const costMax = useMemo(
+    () => ({
+      USD: Math.max(0.0001, ...buckets.map((b) => b.amounts.USD)),
+      CNY: Math.max(0.0001, ...buckets.map((b) => b.amounts.CNY)),
+    }),
+    [buckets],
+  );
+
+  const costPeakDetail = useMemo(
+    () =>
+      costPeaks
+        .map(
+          (peak) =>
+            `${peak.currency} ${peak.bucket.label} ${formatCurrencyAmounts({
+              USD: peak.currency === "USD" ? peak.value : 0,
+              CNY: peak.currency === "CNY" ? peak.value : 0,
+            })}`,
+        )
+        .join(" · "),
+    [costPeaks],
+  );
 
   const unpricedItems = useMemo(() => {
     if (!stats || stats.unpriced_count <= 0) return [];
@@ -372,7 +309,7 @@ function UsageStatsPanelComponent({
           providerMap.set(p.provider_id, {
             provider_id: p.provider_id,
             provider_name: p.provider_name || p.provider_id,
-            metrics: { ...p },
+            metrics: { ...p, amounts: { USD: p.amounts.USD, CNY: p.amounts.CNY } },
             models: [{ local_model: model.local_model, ...p }],
           });
         } else {
@@ -382,7 +319,8 @@ function UsageStatsPanelComponent({
           existing.metrics.cache_write_tokens += p.cache_write_tokens;
           existing.metrics.output_tokens += p.output_tokens;
           existing.metrics.total_tokens += p.total_tokens;
-          existing.metrics.amount += p.amount;
+          existing.metrics.amounts.USD += p.amounts.USD;
+          existing.metrics.amounts.CNY += p.amounts.CNY;
           existing.metrics.unpriced_count += p.unpriced_count;
           existing.metrics.cache_hit_tokens += p.cache_hit_tokens;
           existing.metrics.cache_eligible_tokens += p.cache_eligible_tokens;
@@ -526,7 +464,7 @@ function UsageStatsPanelComponent({
                 <DollarSign className="h-3.5 w-3.5 text-muted-foreground/60 transition-colors group-hover:text-foreground" />
               </div>
               <div className="mt-1.5 text-lg font-bold tracking-tight text-foreground">
-                {formatUsageAmount(stats.amount)}
+                {formatCurrencyAmounts(stats.amounts)}
               </div>
             </div>
             <div
@@ -699,7 +637,22 @@ function UsageStatsPanelComponent({
                       {t("aiGatewayUsageTrend", "Usage Trend")}
                     </span>
                   </div>
-                  {peakBucket && peakValue > 0 && (
+                  {trendMetric === "cost" ? (
+                    costPeaks.length > 0 ? (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
+                        data-testid="ai-gateway-usage-peak-badge"
+                      >
+                        <Sparkles className="h-3 w-3 shrink-0 text-muted-foreground/70" />
+                        <span>
+                          {t("aiGatewayUsageCostPeakDetail", {
+                            detail: costPeakDetail,
+                            defaultValue: `Peak: ${costPeakDetail}`,
+                          })}
+                        </span>
+                      </span>
+                    ) : null
+                  ) : peakBucket && peakValue > 0 ? (
                     <span
                       className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
                       data-testid="ai-gateway-usage-peak-badge"
@@ -713,7 +666,7 @@ function UsageStatsPanelComponent({
                         })}
                       </span>
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-1 self-end sm:self-auto">
                   <div
@@ -761,6 +714,22 @@ function UsageStatsPanelComponent({
                 </div>
               </div>
 
+              {trendMetric === "cost" ? (
+                <div
+                  className="flex items-center gap-3 px-1 text-[10px] text-muted-foreground"
+                  data-testid="ai-gateway-usage-trend-legend"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-sm bg-emerald-600/70" />
+                    USD
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-sm bg-sky-600/70" />
+                    CNY
+                  </span>
+                </div>
+              ) : null}
+
               {/* 柱状条展示 */}
               <div className="pt-2">
                 <div
@@ -768,12 +737,56 @@ function UsageStatsPanelComponent({
                   data-testid="ai-gateway-usage-bars-container"
                 >
                   {buckets.map((bucket) => {
+                    if (trendMetric === "cost") {
+                      return (
+                        <div
+                          key={`chart-bar-${bucket.label}`}
+                          className="group flex min-w-[1.25rem] flex-1 flex-col items-center gap-1.5"
+                        >
+                          <div className="flex h-24 w-full items-end justify-center gap-0.5">
+                            {(["USD", "CNY"] as const).map((currency) => {
+                              const value = bucket.amounts[currency];
+                              const currencyMax = costMax[currency];
+                              const height =
+                                value > 0
+                                  ? Math.max(
+                                      4,
+                                      Math.round((value / currencyMax) * 100),
+                                    )
+                                  : 4;
+                              const amountText = formatCurrencyAmounts({
+                                USD: currency === "USD" ? value : 0,
+                                CNY: currency === "CNY" ? value : 0,
+                              });
+                              return (
+                                <div
+                                  key={currency}
+                                  className={`w-full max-w-[1.25rem] rounded-t transition-all group-hover:opacity-100 ${
+                                    value > 0
+                                      ? currency === "USD"
+                                        ? "bg-emerald-600/70 group-hover:bg-emerald-600"
+                                        : "bg-sky-600/70 group-hover:bg-sky-600"
+                                      : "bg-muted/40"
+                                  }`}
+                                  style={{ height: `${height}%` }}
+                                  title={formatBucketTooltip(bucket, t)}
+                                  aria-label={`${bucket.label} ${currency}: ${amountText}`}
+                                  data-currency={currency}
+                                  data-testid="ai-gateway-usage-trend-bar"
+                                />
+                              );
+                            })}
+                          </div>
+                          <span className="truncate text-[10px] text-muted-foreground group-hover:text-foreground">
+                            {formatBucketLabel(bucket.label)}
+                          </span>
+                        </div>
+                      );
+                    }
                     const val =
                       trendMetric === "tokens"
                         ? bucket.total_tokens
-                        : trendMetric === "requests"
-                          ? bucket.request_count
-                          : bucket.amount;
+                        : bucket.request_count;
                     const height =
                       maxMetricVal > 0
                         ? Math.max(4, Math.round((val / maxMetricVal) * 100))
@@ -787,9 +800,7 @@ function UsageStatsPanelComponent({
                           <div
                             className={`w-full max-w-[2.5rem] rounded-t transition-all group-hover:opacity-100 ${
                               val > 0
-                                ? trendMetric === "cost"
-                                  ? "bg-emerald-600/70 group-hover:bg-emerald-600"
-                                  : "bg-primary/70 group-hover:bg-primary"
+                                ? "bg-primary/70 group-hover:bg-primary"
                                 : "bg-muted/40"
                             }`}
                             style={{ height: `${height}%` }}
@@ -853,7 +864,7 @@ function UsageStatsPanelComponent({
                           {t("aiGatewayUsageTokens", "Tokens")}
                         </th>
                         <th className="px-3 py-2 text-right font-medium">
-                          {t("aiGatewayUsageCostColumn", "Cost ($)")}
+                          {t("aiGatewayUsageCostColumn", "Cost")}
                         </th>
                       </tr>
                     </thead>
@@ -973,7 +984,7 @@ function UsageStatsPanelComponent({
                         {t("aiGatewayUsageCacheHit", "Token Cache Hit Rate")}
                       </th>
                       <th className="px-3 py-2 text-right font-medium">
-                        {t("aiGatewayUsageCostColumn", "Cost ($)")}
+                        {t("aiGatewayUsageCostColumn", "Cost")}
                       </th>
                     </tr>
                   </thead>
@@ -1057,7 +1068,7 @@ function UsageStatsPanelComponent({
                         {t("aiGatewayUsageCacheHit", "Token Cache Hit Rate")}
                       </th>
                       <th className="px-3 py-2 text-right font-medium">
-                        {t("aiGatewayUsageCostColumn", "Cost ($)")}
+                        {t("aiGatewayUsageCostColumn", "Cost")}
                       </th>
                     </tr>
                   </thead>

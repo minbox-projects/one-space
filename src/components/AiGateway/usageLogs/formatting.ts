@@ -1,6 +1,8 @@
 import type { TFunction } from "i18next";
 import i18n from "@/i18n";
+import { currencySymbol } from "@/lib/aiGateway";
 import type {
+  Currency,
   ModelPoolNativeReasoning,
   UsageGroupBy,
   UsageLogResult,
@@ -207,9 +209,12 @@ export function resolveLogActionableHint(
   return null;
 }
 
-export function formatCostRate(rate: number | null | undefined): string {
+export function formatCostRate(
+  rate: number | null | undefined,
+  currency: Currency = "USD",
+): string {
   if (rate === null || rate === undefined || !Number.isFinite(rate)) return "—";
-  return `$${String(rate)}`;
+  return `${currencySymbol(currency)}${String(rate)}`;
 }
 
 const NATIVE_ENUM_PARAMETER_PATHS: ReadonlyArray<readonly string[]> = [

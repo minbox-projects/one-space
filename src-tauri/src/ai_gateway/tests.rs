@@ -10,11 +10,13 @@ use super::selection::{
 };
 use super::storage::{config_path, resolve_default_key_id};
 use super::{
-    canonical_usage_from_value, compute_cost, compute_cost_at_time, compute_cost_at_time_with_breakdown, extract_upstream_error_text, is_off_peak, match_price_for_provider, normalize_retention_days, resolve_range, usage_tokens_from_value,
-    sanitize_error_text, validate_retention_days, GatewayConfig, GatewayKey, GatewayUpstreamProvider, LogFilter,
-    ModelMapping, ModelPrice, OffPeakPrice, SseUsageAccumulator, TerminalSyncRecord, TimeRange, UpstreamProtocol,
-    UsageCostBreakdown, UsageLogRecord, UsageLogStore, UsageResult, UsageTokens, DEFAULT_USAGE_RETENTION_DAYS,
-    USAGE_LOG_PAGE_SIZE,
+    canonical_usage_from_value, compute_cost, compute_cost_at_time, compute_cost_at_time_with_breakdown,
+    extract_upstream_error_text, is_off_peak, match_price_for_provider, normalize_retention_days,
+    resolve_range, usage_tokens_from_value, sanitize_error_text, validate_retention_days, Currency,
+    GatewayConfig, GatewayKey, GatewayUpstreamProvider, LogFilter, ModelMapping, ModelPrice,
+    OffPeakPrice, SseUsageAccumulator, TerminalSyncRecord, TimeRange, UpstreamProtocol,
+    UsageCostBreakdown, UsageLogRecord, UsageLogStore, UsageResult, UsageTokens,
+    DEFAULT_USAGE_RETENTION_DAYS, USAGE_LOG_PAGE_SIZE,
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -4697,6 +4699,41 @@ fn upsert_provider_binds_new_provider_rows_to_generated_id() {
             .collect();
         assert_eq!(reloaded_rows.len(), 1);
         assert_eq!(reloaded_rows[0].upstream_model, "remote-new");
+    });
+}
+
+/// REQ-005: a provider save preserves the submitted price-row currency verbatim
+/// on normalized rows and through the encrypted config round trip, without
+/// converting the numeric rates.
+#[test]
+fn upsert_provider_preserves_submitted_price_row_currency() {
+    with_temp_home("upsert-provider-currency", |_home| {
+        let mut p = provider("p");
+        p.mappings = vec![mapping("local-cny", "remote-cny", None)];
+        let mut submitted = priced_with_provider("p", "remote-cny", 7.0, 1.0, 2.0, 14.0);
+        submitted.currency = Currency::Cny;
+
+        let saved =
+            super::commands::ai_gateway_upsert_provider(p, Some(vec![submitted]))
+                .expect("upsert with a CNY price row");
+        let saved_row = saved
+            .model_prices
+            .iter()
+            .find(|row| row.provider_id.as_deref() == Some("p"))
+            .expect("the saved provider's row");
+        assert_eq!(saved_row.currency, Currency::Cny);
+        assert_eq!(saved_row.input, 7.0);
+        assert_eq!(saved_row.output, 14.0);
+
+        let reloaded = super::storage::read_config().expect("reopen config");
+        let reloaded_row = reloaded
+            .model_prices
+            .iter()
+            .find(|row| row.provider_id.as_deref() == Some("p"))
+            .expect("the reloaded provider's row");
+        assert_eq!(reloaded_row.currency, Currency::Cny);
+        assert_eq!(reloaded_row.input, 7.0);
+        assert_eq!(reloaded_row.output, 14.0);
     });
 }
 
@@ -11020,6 +11057,7 @@ fn sample_attempt_record(
         output_tokens: token_counts.output_tokens,
         total_tokens: token_counts.total(),
         amount,
+        currency: Currency::Usd,
         duration_ms: 5,
         error_message: error_message.map(str::to_string),
         terminal,
@@ -11126,6 +11164,92 @@ fn gateway_config_accepts_older_json_and_round_trips_usage_fields() {
     let decoded_op: ModelPrice = serde_json::from_str(&encoded_op).unwrap();
     assert_eq!(decoded_op.off_peaks, with_off_peak.off_peaks);
     assert_eq!(decoded_op.off_peaks.len(), 2);
+}
+
+/// Multi-currency price-row scoping copies the currency together with the
+/// numeric rates when a global row is cloned to each reachable provider.
+#[test]
+fn price_scoping_copies_currency_alongside_the_row() {
+    with_temp_home("currency-price-scoping", |_home| {
+        let mut p = provider("p");
+        p.mappings = vec![mapping("local-a", "remote-a", None)];
+        let mut q = provider("q");
+        q.mappings = vec![mapping("local-b", "remote-a", None)];
+        let mut config = GatewayConfig::default();
+        config.providers.push(p);
+        config.providers.push(q);
+        config.model_prices = vec![ModelPrice {
+            provider_id: None,
+            upstream_model: "remote-a".to_string(),
+            currency: Currency::Cny,
+            input: 4.0,
+            output: 8.0,
+            ..ModelPrice::default()
+        }];
+
+        super::storage::write_config(&config).expect("write scoped config");
+        let reloaded = super::storage::read_config().expect("read config");
+        assert_eq!(reloaded.model_prices.len(), 2, "each provider gets a copy");
+        for row in &reloaded.model_prices {
+            assert_eq!(row.currency, Currency::Cny);
+            assert_eq!(row.input, 4.0);
+            assert_eq!(row.output, 8.0);
+        }
+    });
+}
+
+/// Multi-currency price rows: a legacy JSON row without `currency` deserializes
+/// as USD, an explicit CNY row round-trips with its numeric rates unchanged,
+/// and currency is always serialized.
+#[test]
+fn model_price_currency_defaults_legacy_rows_to_usd_and_round_trips_cny() {
+    let legacy: ModelPrice = serde_json::from_value(json!({
+        "provider_id": "p",
+        "upstream_model": "legacy-model",
+        "input": 1.25,
+        "output": 2.5
+    }))
+    .expect("a legacy row without currency must deserialize");
+    assert_eq!(legacy.currency, Currency::Usd);
+    assert_eq!(legacy.input, 1.25);
+    assert_eq!(legacy.output, 2.5);
+    let legacy_value = serde_json::to_value(&legacy).expect("serialize legacy row");
+    assert_eq!(
+        legacy_value["currency"],
+        json!("USD"),
+        "currency is always serialized"
+    );
+
+    let cny_json = json!({
+        "provider_id": "p",
+        "upstream_model": "cny-model",
+        "currency": "CNY",
+        "input": 7.0,
+        "cache_read": 1.0,
+        "cache_write": 2.0,
+        "output": 14.0,
+        "off_peaks": [{
+            "start_time": "00:00",
+            "end_time": "08:00",
+            "input": 3.5,
+            "cache_read": 0.5,
+            "cache_write": 1.0,
+            "output": 7.0
+        }]
+    });
+    let cny: ModelPrice = serde_json::from_value(cny_json).expect("CNY row deserializes");
+    assert_eq!(cny.currency, Currency::Cny);
+    assert_eq!(cny.input, 7.0);
+    assert_eq!(cny.output, 14.0);
+    assert_eq!(cny.off_peaks.len(), 1);
+    assert_eq!(cny.off_peaks[0].input, 3.5);
+    let round_tripped = serde_json::to_value(&cny).expect("serialize CNY row");
+    assert_eq!(round_tripped["currency"], json!("CNY"));
+    assert_eq!(round_tripped["input"], json!(7.0));
+    assert_eq!(round_tripped["off_peaks"][0]["input"], json!(3.5));
+    let decoded_again: ModelPrice =
+        serde_json::from_value(round_tripped).expect("round-tripped CNY row");
+    assert_eq!(decoded_again, cny);
 }
 
 /// AC-004 / AC-005 / REQ-004 / REQ-006: four-tier cost math and exact,
@@ -12565,7 +12689,7 @@ fn usage_store_stats_aggregates_models_providers_and_utc8_buckets() {
     assert_eq!(stats.granularity, "day");
     assert_eq!(stats.totals.request_count, 4);
     assert_eq!(stats.totals.total_tokens, 10 + 5 + 100 + 20 + 10 + 2);
-    assert!((stats.totals.amount - 3.5).abs() < 1e-9);
+    assert!((stats.totals.amounts.usd - 3.5).abs() < 1e-9);
     assert_eq!(stats.totals.unpriced_count, 1);
 
     let local_a = stats
@@ -12587,7 +12711,7 @@ fn usage_store_stats_aggregates_models_providers_and_utc8_buckets() {
         .iter()
         .find(|row| row.local_model == "local-b")
         .expect("local-b row");
-    assert_eq!(local_b.metrics.amount, 0.0);
+    assert_eq!(local_b.metrics.amounts.usd, 0.0);
     assert_eq!(local_b.metrics.unpriced_count, 1);
 
     assert_eq!(stats.buckets.len(), 2, "two UTC+8 days with data");
@@ -13187,7 +13311,7 @@ async fn usage_log_records_failure_when_no_upstream_can_serve() {
         .unwrap();
     assert_eq!(stats.totals.request_count, 1);
     assert_eq!(stats.totals.total_tokens, 0);
-    assert_eq!(stats.totals.amount, 0.0);
+    assert_eq!(stats.totals.amounts.usd, 0.0);
 
     super::runtime_http::stop_server().await.unwrap();
     drop(home);
@@ -13686,7 +13810,7 @@ async fn downstream_cancel_writes_zero_rows() {
         "cancelled requests are excluded from usage statistics"
     );
     assert_eq!(stats.totals.total_tokens, 0);
-    assert_eq!(stats.totals.amount, 0.0);
+    assert_eq!(stats.totals.amounts.usd, 0.0);
     assert_eq!(stats.totals.unpriced_count, 0);
     drop(home);
 }
@@ -13739,7 +13863,7 @@ async fn unpriced_model_records_none_amount_and_excludes_it_from_totals() {
         .usage_stats(&TimeRange::default(), false)
         .unwrap();
     assert_eq!(stats.totals.request_count, 1);
-    assert_eq!(stats.totals.amount, 0.0, "unpriced excluded from amount");
+    assert_eq!(stats.totals.amounts.usd, 0.0, "unpriced excluded from amount");
     assert_eq!(stats.totals.unpriced_count, 1);
 
     super::runtime_http::stop_server().await.unwrap();
@@ -14166,7 +14290,7 @@ fn ai_gateway_usage_stats_and_request_logs_commands_aggregate_and_paginate() {
         assert_eq!(stats.granularity, "day");
         assert_eq!(stats.totals.request_count, 2);
         assert_eq!(stats.totals.total_tokens, 45);
-        assert!((stats.totals.amount - 1.5).abs() < 1e-9);
+        assert!((stats.totals.amounts.usd - 1.5).abs() < 1e-9);
         assert_eq!(stats.models.len(), 1);
         assert_eq!(stats.models[0].providers.len(), 2, "per-provider detail");
         assert_eq!(stats.buckets.len(), 1, "one day bucket");
@@ -15169,7 +15293,7 @@ async fn downstream_cancel_during_streaming_writes_zero_rows() {
         "cancelled requests are excluded from usage statistics"
     );
     assert_eq!(stats.totals.total_tokens, 0);
-    assert_eq!(stats.totals.amount, 0.0);
+    assert_eq!(stats.totals.amounts.usd, 0.0);
     drop(home);
 }
 
@@ -15491,7 +15615,7 @@ async fn price_change_does_not_alter_historical_amounts() {
         .usage_stats(&TimeRange::default(), false)
         .unwrap();
     assert_eq!(stats.totals.request_count, 2);
-    assert!((stats.totals.amount - expected_a).abs() < 1e-9, "totals use frozen amounts");
+    assert!((stats.totals.amounts.usd - expected_a).abs() < 1e-9, "totals use frozen amounts");
     assert_eq!(stats.totals.unpriced_count, 1);
 
     super::runtime_http::stop_server().await.unwrap();
@@ -16064,7 +16188,7 @@ fn usage_stats_free_models_do_not_trigger_unpriced_warning() {
     assert_eq!(free.totals.request_count, 3);
     assert_eq!(free.totals.total_tokens, 45);
     assert_eq!(free.totals.successful_request_count, 3);
-    assert_eq!(free.totals.amount, 0.0);
+    assert_eq!(free.totals.amounts.usd, 0.0);
     assert_eq!(free.totals.unpriced_count, 0);
     assert_eq!(free.models.len(), 3);
     assert!(free.unpriced_items.is_empty(), "no free item is unpriced");
@@ -16078,7 +16202,7 @@ fn usage_stats_free_models_do_not_trigger_unpriced_warning() {
     assert_eq!(stats.totals.request_count, 8);
     assert_eq!(stats.totals.total_tokens, 120);
     assert_eq!(stats.totals.successful_request_count, 8);
-    assert_eq!(stats.totals.amount, 0.005);
+    assert_eq!(stats.totals.amounts.usd, 0.005);
     assert_eq!(stats.totals.unpriced_count, 3);
     assert_eq!(stats.models.len(), 8);
     assert_eq!(levels(&stats), [3, 3, 3, 3]);
@@ -17668,7 +17792,7 @@ fn usage_stats_and_groups_count_only_terminal_rows_while_logs_show_attempts() {
     assert_eq!(stats.totals.cache_write_tokens, 1 + 4);
     assert_eq!(stats.totals.output_tokens, 5 + 10 + 5);
     assert_eq!(stats.totals.total_tokens, 18 + 33 + 14);
-    assert!((stats.totals.amount - 3.0).abs() < 1e-9);
+    assert!((stats.totals.amounts.usd - 3.0).abs() < 1e-9);
     assert_eq!(
         stats.totals.unpriced_count, 1,
         "only the unpriced terminal row may be counted, never the unpriced attempt"
@@ -17678,7 +17802,7 @@ fn usage_stats_and_groups_count_only_terminal_rows_while_logs_show_attempts() {
     assert_eq!(stats.buckets[0].label, "2026-09-15");
     assert_eq!(stats.buckets[0].metrics.request_count, 2);
     assert_eq!(stats.buckets[0].metrics.total_tokens, 18 + 33);
-    assert!((stats.buckets[0].metrics.amount - 3.0).abs() < 1e-9);
+    assert!((stats.buckets[0].metrics.amounts.usd - 3.0).abs() < 1e-9);
     assert_eq!(stats.buckets[0].metrics.unpriced_count, 0);
     assert_eq!(stats.buckets[1].label, "2026-09-16");
     assert_eq!(stats.buckets[1].metrics.request_count, 1);
@@ -17736,7 +17860,7 @@ fn usage_stats_and_groups_count_only_terminal_rows_while_logs_show_attempts() {
         .expect("local-a row");
     assert_eq!(local_a.metrics.request_count, 2);
     assert_eq!(local_a.metrics.total_tokens, 18 + 33);
-    assert!((local_a.metrics.amount - 3.0).abs() < 1e-9);
+    assert!((local_a.metrics.amounts.usd - 3.0).abs() < 1e-9);
     assert_eq!(local_a.metrics.unpriced_count, 0);
     assert_eq!(local_a.providers.len(), 2);
     let provider_one = local_a
@@ -18224,7 +18348,7 @@ fn usage_store_migrates_pre_upgrade_database_and_exposes_new_fields() {
         assert_eq!(legacy_stats.totals.cache_write_tokens, 0);
         assert_eq!(legacy_stats.totals.output_tokens, 15);
         assert_eq!(legacy_stats.totals.total_tokens, 45);
-        assert!((legacy_stats.totals.amount - 0.5).abs() < 1e-9);
+        assert!((legacy_stats.totals.amounts.usd - 0.5).abs() < 1e-9);
         assert_eq!(legacy_stats.totals.unpriced_count, 1);
         assert_eq!(legacy_stats.buckets.len(), 2);
         assert_eq!(legacy_stats.buckets[0].label, "2026-09-15");
@@ -18778,7 +18902,7 @@ async fn all_candidates_failed_request_writes_one_row_per_completed_attempt() {
         "one request, and the attempt rows do not count"
     );
     assert_eq!(stats.totals.total_tokens, 0);
-    assert_eq!(stats.totals.amount, 0.0);
+    assert_eq!(stats.totals.amounts.usd, 0.0);
     assert_eq!(
         stats.totals.unpriced_count, 0,
         "every attempt in this request is a zero-usage failure, so it incurs no cost and must not be reported as an unpriced request"
@@ -19055,7 +19179,7 @@ async fn failed_then_successful_request_writes_attempt_and_terminal_rows() {
     );
     assert_eq!(stats.totals.total_tokens, REQUESTS as u64 * 15);
     assert!(
-        (stats.totals.amount - REQUESTS as f64 * expected_amount).abs() < 1e-9,
+        (stats.totals.amounts.usd - REQUESTS as f64 * expected_amount).abs() < 1e-9,
         "only the successful attempts contribute cost"
     );
     assert_eq!(stats.totals.unpriced_count, 0);
@@ -19206,7 +19330,7 @@ async fn pre_first_byte_stream_failure_switches_and_logs_both_attempts() {
     let stats = store.usage_stats(&TimeRange::default(), false).unwrap();
     assert_eq!(stats.totals.request_count, REQUESTS);
     assert_eq!(stats.totals.total_tokens, 0);
-    assert_eq!(stats.totals.amount, 0.0);
+    assert_eq!(stats.totals.amounts.usd, 0.0);
     assert_eq!(stats.totals.unpriced_count, 0);
 
     super::runtime_http::stop_server().await.unwrap();
@@ -19318,7 +19442,7 @@ async fn attempt_buffer_discarded_on_downstream_disconnect() {
         "cancelled requests contribute zero to usage statistics"
     );
     assert_eq!(stats.totals.total_tokens, 0);
-    assert_eq!(stats.totals.amount, 0.0);
+    assert_eq!(stats.totals.amounts.usd, 0.0);
     assert_eq!(
         stats.totals.unpriced_count, 0,
         "no upstream model was reached"
@@ -19378,10 +19502,10 @@ fn usage_stats_hides_empty_provider() {
             stats.totals.total_tokens
         ));
     }
-    if stats.totals.amount != 0.5 {
+    if stats.totals.amounts.usd != 0.5 {
         failures.push(format!(
             "totals.amount = {} (expected 0.5: only the priced success row)",
-            stats.totals.amount
+            stats.totals.amounts.usd
         ));
     }
     if stats.totals.unpriced_count != 0 {
@@ -23731,10 +23855,19 @@ fn cachehit_metrics_expose_five_additive_fields_at_every_level() {
             "totals must always serialize {field}: {payload}"
         );
     }
-    // Existing fields keep names/types at the same boundary.
+    // Existing fields keep names/types at the same boundary; the flat amount is
+    // replaced by the per-currency amounts object.
     assert!(payload.get("request_count").is_some());
     assert!(payload.get("total_tokens").is_some());
-    assert!(payload.get("amount").is_some());
+    let amounts = payload
+        .get("amounts")
+        .expect("the per-currency amounts object is always serialized");
+    assert_eq!(amounts["USD"], json!(1.0));
+    assert_eq!(amounts["CNY"], json!(0.0));
+    assert!(
+        payload.get("amount").is_none(),
+        "the old flat amount field is replaced by amounts: {payload}"
+    );
     assert!(payload.get("unpriced_count").is_some());
 
     let buckets = payload["buckets"].as_array().expect("buckets array");
@@ -35700,6 +35833,7 @@ fn gateway_cost_breakdown_claude_haiku_context_tiers() {
     let haiku_price = ModelPrice {
         provider_id: Some("prov-cc".to_string()),
         upstream_model: "claude-haiku-5-5".to_string(),
+        currency: Currency::Usd,
         input: 0.1,
         cache_read: 0.01,
         cache_write: 0.125,
@@ -35757,6 +35891,7 @@ fn gateway_cost_breakdown_qwen_flash_multi_tiers() {
     let qwen_price = ModelPrice {
         provider_id: Some("prov-cc".to_string()),
         upstream_model: "Qwen/Qwen3.7-Flash".to_string(),
+        currency: Currency::Usd,
         input: 0.03,
         cache_read: 0.006,
         cache_write: 0.038,
@@ -35808,4 +35943,166 @@ fn gateway_cost_breakdown_qwen_flash_multi_tiers() {
     let (_, b3) = compute_cost_at_time_with_breakdown(&qwen_price, &req_tier3, timestamp);
     assert_eq!(b3.matched_context_tier.as_deref(), Some("> 256K"));
     assert_eq!(b3.input_price, 0.2);
+}
+
+// ---------------------------------------------------------------------------
+// Multi-currency (USD/CNY) usage logging, statistics and summaries
+// ---------------------------------------------------------------------------
+
+/// A CNY price row prices the request in CNY, persists `currency = "CNY"` and a
+/// frozen breakdown in that currency, and reads back unchanged through the store.
+#[tokio::test]
+async fn usage_log_cny_price_row_records_and_persists_cny_currency() {
+    let home = temp_home("usage-currency-cny-forward");
+    let port = free_port().await;
+    let (upstream_url, _log) = spawn_mock_upstream(|_| {
+        MockReply::Json(
+            200,
+            json!({
+                "id": "chatcmpl-cny",
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "input_tokens": 1_000_000,
+                    "output_tokens": 1_000_000,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0
+                }
+            }),
+        )
+    })
+    .await;
+
+    let mut config = config_with_key(port);
+    let mut provider = upstream_provider("p1", "Provider One", &upstream_url, "sk", None);
+    provider.mappings = vec![mapping("local-a", "remote-a", None)];
+    config.providers.push(provider);
+    let mut cny_price = priced_with_provider("p1", "remote-a", 2.0, 0.0, 0.0, 4.0);
+    cny_price.currency = Currency::Cny;
+    config.model_prices = vec![cny_price];
+    super::storage::write_config(&config).unwrap();
+    super::runtime_http::start_server(None).await.unwrap();
+
+    let (status, _content_type, text) = call_gateway(
+        port,
+        "POST",
+        "/v1/chat/completions",
+        &[("authorization", "Bearer local-key")],
+        Some(json!({"model": "local-a"})),
+    )
+    .await;
+    assert_eq!(status, 200, "the CNY-priced request must be served: {text}");
+
+    let records = wait_for_usage_logs(1).await;
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record.currency, Currency::Cny, "the matched price row's currency is recorded");
+    assert_eq!(record.amount, Some(6.0), "2 CNY/M input + 4 CNY/M output for 1M each");
+    assert_eq!(record.total_tokens, 2_000_000);
+    assert_breakdown(
+        record
+            .cost_breakdown
+            .as_ref()
+            .expect("the CNY row keeps its frozen breakdown"),
+        [2.0, 4.0, 0.0, 0.0, 2.0, 4.0, 0.0, 0.0],
+        "CNY frozen breakdown",
+    );
+    let serialized = serde_json::to_value(record).expect("record serializes");
+    assert_eq!(serialized["currency"], json!("CNY"), "currency is always serialized");
+
+    let raw = rusqlite::Connection::open(usage_db_path()).expect("open raw usage db");
+    let stored_currency: String = raw
+        .query_row("SELECT currency FROM usage_logs", [], |row| row.get(0))
+        .expect("read stored currency");
+    assert_eq!(stored_currency, "CNY", "the currency column persists CNY");
+    drop(raw);
+
+    super::runtime_http::stop_server().await.unwrap();
+    drop(home);
+}
+
+/// Mixed USD and CNY rows keep separate per-currency amount sums at totals,
+/// buckets, models and providers levels while request/token/unpriced counts sum
+/// across currencies.
+#[test]
+fn usage_stats_keeps_usd_and_cny_amounts_separate_at_every_level() {
+    let (dir, store) = usage_store("usage-stats-currency");
+    let day_one = rfc3339_millis("2026-09-15T10:00:00+08:00");
+    let day_two = rfc3339_millis("2026-09-16T10:00:00+08:00");
+
+    let usd = sample_record(day_one, "local-a", "remote-a", "p1", "Provider One", UsageResult::Success, Some(0.5), tokens(10, 0, 0, 5));
+    let mut cny = sample_record(day_one, "local-a", "remote-c", "p1", "Provider One", UsageResult::Success, Some(2.0), tokens(20, 0, 0, 10));
+    cny.currency = Currency::Cny;
+    let mut cny_day_two = sample_record(day_two, "local-c", "remote-c", "p2", "Provider Two", UsageResult::Success, Some(3.0), tokens(5, 0, 0, 5));
+    cny_day_two.currency = Currency::Cny;
+    let mut unpriced_cny = sample_record(day_one, "local-b", "remote-b", "p1", "Provider One", UsageResult::Failure, None, tokens(1, 0, 0, 1));
+    unpriced_cny.currency = Currency::Cny;
+
+    store.append(&usd, 365).unwrap();
+    store.append(&cny, 365).unwrap();
+    store.append(&cny_day_two, 365).unwrap();
+    store.append(&unpriced_cny, 365).unwrap();
+
+    let stats = store.usage_stats(&TimeRange::default(), false).unwrap();
+    assert_eq!(stats.totals.request_count, 4);
+    assert_eq!(stats.totals.unpriced_count, 1, "unpriced counting is currency-agnostic");
+    assert!((stats.totals.amounts.usd - 0.5).abs() < 1e-9, "USD totals only sum USD rows");
+    assert!((stats.totals.amounts.cny - 5.0).abs() < 1e-9, "CNY totals only sum CNY rows");
+
+    assert_eq!(stats.buckets.len(), 2);
+    let first_bucket = &stats.buckets[0];
+    assert_eq!(first_bucket.label, "2026-09-15");
+    assert!((first_bucket.metrics.amounts.usd - 0.5).abs() < 1e-9);
+    assert!((first_bucket.metrics.amounts.cny - 2.0).abs() < 1e-9);
+    let second_bucket = &stats.buckets[1];
+    assert_eq!(second_bucket.label, "2026-09-16");
+    assert_eq!(second_bucket.metrics.amounts.usd, 0.0);
+    assert!((second_bucket.metrics.amounts.cny - 3.0).abs() < 1e-9);
+
+    let local_a = stats
+        .models
+        .iter()
+        .find(|row| row.local_model == "local-a")
+        .expect("local-a model row");
+    assert!((local_a.metrics.amounts.usd - 0.5).abs() < 1e-9);
+    assert!((local_a.metrics.amounts.cny - 2.0).abs() < 1e-9);
+    let local_b = stats
+        .models
+        .iter()
+        .find(|row| row.local_model == "local-b")
+        .expect("local-b model row");
+    assert_eq!(local_b.metrics.amounts.usd, 0.0);
+    assert_eq!(local_b.metrics.amounts.cny, 0.0);
+    assert_eq!(local_b.metrics.unpriced_count, 1);
+    let local_c = stats
+        .models
+        .iter()
+        .find(|row| row.local_model == "local-c")
+        .expect("local-c model row");
+    assert_eq!(local_c.metrics.amounts.usd, 0.0);
+    assert!((local_c.metrics.amounts.cny - 3.0).abs() < 1e-9);
+
+    let p1 = stats
+        .providers
+        .iter()
+        .find(|row| row.provider_id == "p1")
+        .expect("p1 provider row");
+    assert_eq!(p1.metrics.request_count, 3);
+    assert!((p1.metrics.amounts.usd - 0.5).abs() < 1e-9);
+    assert!((p1.metrics.amounts.cny - 2.0).abs() < 1e-9);
+    let p1_local_a = p1
+        .models
+        .iter()
+        .find(|row| row.local_model == "local-a")
+        .expect("p1 model row");
+    assert!((p1_local_a.metrics.amounts.usd - 0.5).abs() < 1e-9);
+    assert!((p1_local_a.metrics.amounts.cny - 2.0).abs() < 1e-9);
+    let p2 = stats
+        .providers
+        .iter()
+        .find(|row| row.provider_id == "p2")
+        .expect("p2 provider row");
+    assert_eq!(p2.metrics.amounts.usd, 0.0);
+    assert!((p2.metrics.amounts.cny - 3.0).abs() < 1e-9);
+
+    let _ = fs::remove_dir_all(&dir);
 }

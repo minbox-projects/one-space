@@ -28,8 +28,8 @@ import {
 import {
   aiGatewayProviderUsageHistory,
   aiGatewayUsageProviders,
+  formatCurrencyAmounts,
   formatGatewayTokens,
-  formatUsageAmount,
   resolveProviderTemplate,
   type GatewayProviderTemplateView,
   type GatewayUpstreamProvider,
@@ -92,16 +92,6 @@ function formatCount(value: number | null | undefined): string {
     countFormatters.set(locale, formatter);
   }
   return formatter.format(value);
-}
-
-/**
- * Recorded USD amounts reuse the established formatter but drop padded trailing
- * zeros so a recorded `1.5` reads `1.5` rather than `1.5000`.
- */
-function formatAmount(amount: number | null | undefined): string {
-  const formatted = formatUsageAmount(amount);
-  if (formatted === "—") return formatted;
-  return formatted.replace(/\.?0+$/, "") || "0";
 }
 
 function ProviderUsageHistoryPanelComponent({
@@ -284,7 +274,7 @@ function ProviderUsageHistoryPanelComponent({
         case "requests":
           return entry.metrics.request_count;
         case "cost":
-          return entry.metrics.amount;
+          return null;
       }
     },
     [metric],
@@ -299,6 +289,23 @@ function ProviderUsageHistoryPanelComponent({
     }
     return Math.max(1, max);
   }, [activeHistory, trendValue]);
+
+  // Cost trend bars scale per currency so mixed USD/CNY days never share one
+  // numeric axis or get cross-compared.
+  const costChartMax = useMemo(() => {
+    const max = { USD: 0, CNY: 0 };
+    if (activeHistory) {
+      for (const entry of activeHistory.days) {
+        if (!entry.metrics) continue;
+        max.USD = Math.max(max.USD, entry.metrics.amounts.USD);
+        max.CNY = Math.max(max.CNY, entry.metrics.amounts.CNY);
+      }
+    }
+    return {
+      USD: Math.max(0.0001, max.USD),
+      CNY: Math.max(0.0001, max.CNY),
+    };
+  }, [activeHistory]);
 
   const selectedProviderValue = selectedProviderId ?? "";
 
@@ -592,8 +599,10 @@ function ProviderUsageHistoryPanelComponent({
                 },
                 {
                   key: "amount",
-                  label: t("aiGatewayProviderHistoryAmount", "Amount ($)"),
-                  value: formatAmount(activeHistory.cumulative.amount),
+                  label: t("aiGatewayProviderHistoryAmount", "Amount"),
+                  value: formatCurrencyAmounts(activeHistory.cumulative.amounts, {
+                    trimTrailingZeros: true,
+                  }),
                   icon: DollarSign,
                 },
                 {
@@ -664,9 +673,105 @@ function ProviderUsageHistoryPanelComponent({
                   )}
                 />
               </div>
+              {metric === "cost" ? (
+                <div
+                  className="mb-2 flex items-center gap-3 text-[10px] text-muted-foreground"
+                  data-testid="ai-gateway-provider-history-chart-legend"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-sm bg-primary/70" />
+                    USD
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-sm bg-sky-600/70" />
+                    CNY
+                  </span>
+                </div>
+              ) : null}
               <div className="overflow-x-auto pb-1">
                 <div className="flex h-32 items-end gap-1.5 px-1 min-w-[20rem]">
                   {activeHistory.days.map((entry) => {
+                    if (metric === "cost") {
+                      if (!entry.metrics) {
+                        const unavailableText = t(
+                          "aiGatewayProviderHistoryCoverageUnavailable",
+                          "Unavailable",
+                        );
+                        return (
+                          <div
+                            key={`chart-${entry.day}`}
+                            className="flex min-w-[3.25rem] flex-1 flex-col items-center gap-1.5"
+                          >
+                            <div className="flex h-24 w-full items-end justify-center">
+                              <div
+                                role="img"
+                                aria-label={`${entry.day}: ${unavailableText}`}
+                                title={`${entry.day}: ${unavailableText}`}
+                                data-testid="ai-gateway-provider-history-chart-bar"
+                                className="w-full max-w-[2rem] rounded-t transition-all bg-muted/40"
+                                style={{ height: "4%" }}
+                              />
+                            </div>
+                            <span className="whitespace-nowrap text-[10px] text-muted-foreground font-mono">
+                              {entry.day}
+                            </span>
+                          </div>
+                        );
+                      }
+                      const amountsText = formatCurrencyAmounts(
+                        entry.metrics.amounts,
+                        { trimTrailingZeros: true },
+                      );
+                      return (
+                        <div
+                          key={`chart-${entry.day}`}
+                          className="flex min-w-[3.25rem] flex-1 flex-col items-center gap-1.5"
+                        >
+                          <div className="flex h-24 w-full items-end justify-center gap-0.5">
+                            {(["USD", "CNY"] as const).map((currency) => {
+                              const value = entry.metrics!.amounts[currency];
+                              const height =
+                                value > 0
+                                  ? Math.max(
+                                      4,
+                                      Math.round(
+                                        (value / costChartMax[currency]) * 100,
+                                      ),
+                                    )
+                                  : 4;
+                              const currencyText = formatCurrencyAmounts(
+                                {
+                                  USD: currency === "USD" ? value : 0,
+                                  CNY: currency === "CNY" ? value : 0,
+                                },
+                                { trimTrailingZeros: true },
+                              );
+                              return (
+                                <div
+                                  key={currency}
+                                  role="img"
+                                  aria-label={`${entry.day} ${currency}: ${currencyText}`}
+                                  title={`${entry.day}: ${amountsText}`}
+                                  data-currency={currency}
+                                  data-testid="ai-gateway-provider-history-chart-bar"
+                                  className={`w-full max-w-[1rem] rounded-t transition-all ${
+                                    value > 0
+                                      ? currency === "USD"
+                                        ? "bg-primary/70"
+                                        : "bg-sky-600/70"
+                                      : "bg-muted/40"
+                                  }`}
+                                  style={{ height: `${height}%` }}
+                                />
+                              );
+                            })}
+                          </div>
+                          <span className="whitespace-nowrap text-[10px] text-muted-foreground font-mono">
+                            {entry.day}
+                          </span>
+                        </div>
+                      );
+                    }
                     const value = trendValue(entry);
                     const valueText =
                       value === null
@@ -674,11 +779,9 @@ function ProviderUsageHistoryPanelComponent({
                             "aiGatewayProviderHistoryCoverageUnavailable",
                             "Unavailable",
                           )
-                        : metric === "cost"
-                          ? formatAmount(value)
-                          : metric === "tokens"
-                            ? formatGatewayTokens(value)
-                            : formatCount(value);
+                        : metric === "tokens"
+                          ? formatGatewayTokens(value)
+                          : formatCount(value);
                     const height =
                       value === null
                         ? 4
@@ -757,7 +860,7 @@ function ProviderUsageHistoryPanelComponent({
                         {t("aiGatewayProviderHistoryStoredTotal", "Tokens")}
                       </th>
                       <th className="px-3.5 py-2.5 text-right font-medium whitespace-nowrap">
-                        {t("aiGatewayProviderHistoryAmount", "Amount ($)")}
+                        {t("aiGatewayProviderHistoryAmount", "Amount")}
                       </th>
                       <th className="px-3.5 py-2.5 text-right font-medium whitespace-nowrap">
                         {t("aiGatewayProviderHistoryUnpriced", "Unpriced")}
@@ -833,7 +936,11 @@ function ProviderUsageHistoryPanelComponent({
                           )}
                         </td>
                         <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                          {renderMetricCell(entry, (m) => formatAmount(m.amount))}
+                          {renderMetricCell(entry, (m) =>
+                            formatCurrencyAmounts(m.amounts, {
+                              trimTrailingZeros: true,
+                            }),
+                          )}
                         </td>
                         <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                           {renderMetricCell(entry, (m) =>

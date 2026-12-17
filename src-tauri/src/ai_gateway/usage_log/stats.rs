@@ -3,10 +3,11 @@
 use super::range::{day_index_label, TimeRange};
 use super::schema::RECORD_COLUMNS;
 use super::records::{
-    parse_protocol_token, LogFilter, UsageBucketRow, UsageLogGroupRow, UsageLogRecord, UsageLogsPage,
-    UsageMetrics, UsageModelRow, UsageProviderModelRow, UsageProviderRow, UsageProviderStatsRow,
-    UsageResult, UsageStats, UnpricedUsageItem,
+    parse_protocol_token, CurrencyAmounts, LogFilter, UsageBucketRow, UsageLogGroupRow,
+    UsageLogRecord, UsageLogsPage, UsageMetrics, UsageModelRow, UsageProviderModelRow,
+    UsageProviderRow, UsageProviderStatsRow, UsageResult, UsageStats, UnpricedUsageItem,
 };
+use crate::ai_gateway::Currency;
 use super::store::UsageLogStore;
 use rusqlite::{params_from_iter, Row};
 use std::collections::HashMap;
@@ -41,7 +42,8 @@ pub(in crate::ai_gateway) const UNPRICED_ROW_SQL: &str = "amount IS NULL \
 
 /// The shared metric projection, in [`metrics_from_row`] order. The final four
 /// aggregates are the additive cache fields; the percentage is derived from the
-/// two sums in Rust so every level uses the same token weighting.
+/// two sums in Rust so every level uses the same token weighting. Amounts are
+/// summed separately per currency and never cross-summed.
 fn metric_columns() -> String {
     format!(
         "COUNT(*), \
@@ -50,7 +52,8 @@ fn metric_columns() -> String {
          COALESCE(SUM(cache_write_tokens), 0), \
          COALESCE(SUM(output_tokens), 0), \
          COALESCE(SUM(total_tokens), 0), \
-         COALESCE(SUM(amount), 0.0), \
+         COALESCE(SUM(CASE WHEN currency = 'CNY' THEN 0.0 ELSE amount END), 0.0), \
+         COALESCE(SUM(CASE WHEN currency = 'CNY' THEN amount ELSE 0.0 END), 0.0), \
          COALESCE(SUM(CASE WHEN {UNPRICED_ROW_SQL} THEN 1 ELSE 0 END), 0), \
          COALESCE(SUM(CASE WHEN result = 'success' THEN 1 ELSE 0 END), 0), \
          COALESCE(SUM(CASE WHEN {ELIGIBLE_ROW_SQL} THEN cache_read_tokens ELSE 0 END), 0), \
@@ -60,8 +63,8 @@ fn metric_columns() -> String {
 }
 
 fn metrics_from_row(row: &Row<'_>, offset: usize) -> rusqlite::Result<UsageMetrics> {
-    let cache_hit_tokens = row.get::<_, i64>(offset + 9)? as u64;
-    let cache_eligible_tokens = row.get::<_, i64>(offset + 10)? as u64;
+    let cache_hit_tokens = row.get::<_, i64>(offset + 10)? as u64;
+    let cache_eligible_tokens = row.get::<_, i64>(offset + 11)? as u64;
     let cache_hit_rate_percent = if cache_eligible_tokens > 0 {
         Some(cache_hit_tokens as f64 * 100.0 / cache_eligible_tokens as f64)
     } else {
@@ -74,13 +77,16 @@ fn metrics_from_row(row: &Row<'_>, offset: usize) -> rusqlite::Result<UsageMetri
         cache_write_tokens: row.get::<_, i64>(offset + 3)? as u64,
         output_tokens: row.get::<_, i64>(offset + 4)? as u64,
         total_tokens: row.get::<_, i64>(offset + 5)? as u64,
-        amount: row.get::<_, f64>(offset + 6)?,
-        unpriced_count: row.get::<_, i64>(offset + 7)? as u32,
-        successful_request_count: row.get::<_, i64>(offset + 8)? as u32,
+        amounts: CurrencyAmounts {
+            usd: row.get::<_, f64>(offset + 6)?,
+            cny: row.get::<_, f64>(offset + 7)?,
+        },
+        unpriced_count: row.get::<_, i64>(offset + 8)? as u32,
+        successful_request_count: row.get::<_, i64>(offset + 9)? as u32,
         cache_hit_tokens,
         cache_eligible_tokens,
         cache_hit_rate_percent,
-        cache_rate_eligible_count: row.get::<_, i64>(offset + 11)? as u32,
+        cache_rate_eligible_count: row.get::<_, i64>(offset + 12)? as u32,
     })
 }
 
@@ -94,7 +100,7 @@ fn accumulate_metrics(total: &mut UsageMetrics, add: &UsageMetrics) {
     total.cache_write_tokens += add.cache_write_tokens;
     total.output_tokens += add.output_tokens;
     total.total_tokens += add.total_tokens;
-    total.amount += add.amount;
+    total.amounts.add(&add.amounts);
     total.unpriced_count += add.unpriced_count;
     total.cache_hit_tokens += add.cache_hit_tokens;
     total.cache_eligible_tokens += add.cache_eligible_tokens;
@@ -169,6 +175,10 @@ pub(super) fn record_from_row(row: &Row<'_>) -> rusqlite::Result<UsageLogRecord>
         .get::<_, Option<String>>(23)?
         .as_deref()
         .and_then(parse_protocol_token);
+    let currency = match row.get::<_, Option<String>>(24)?.as_deref() {
+        Some("CNY") => Currency::Cny,
+        _ => Currency::Usd,
+    };
     Ok(UsageLogRecord {
         timestamp_ms: row.get(0)?,
         local_model: row.get(1)?,
@@ -183,6 +193,7 @@ pub(super) fn record_from_row(row: &Row<'_>) -> rusqlite::Result<UsageLogRecord>
         output_tokens,
         total_tokens: row.get::<_, i64>(11)? as u64,
         amount: row.get::<_, Option<f64>>(12)?,
+        currency,
         cost_breakdown,
         duration_ms,
         error_message: row.get::<_, Option<String>>(14)?,

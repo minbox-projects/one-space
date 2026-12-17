@@ -1,4 +1,5 @@
 use super::*;
+use crate::ai_gateway::Currency;
 
 /// Persist the request's buffered attempt rows with exactly one terminal row.
 ///
@@ -114,14 +115,14 @@ fn build_usage_log_row(
 ) -> UsageLogRecord {
     let timestamp_ms = now_millis();
     let tokens = usage.unwrap_or_default();
-    let (amount, cost_breakdown) =
+    let (amount, currency, cost_breakdown) =
         match match_price_for_provider(provider_id, upstream_model, &config.model_prices) {
             Some(price) => {
                 let (amount, breakdown) =
                     compute_cost_at_time_with_breakdown(price, &tokens, timestamp_ms);
-                (Some(amount), Some(breakdown))
+                (Some(amount), price.currency, Some(breakdown))
             }
-            None => (None, None),
+            None => (None, Currency::Usd, None),
         };
     UsageLogRecord {
         timestamp_ms,
@@ -137,6 +138,7 @@ fn build_usage_log_row(
         output_tokens: tokens.output_tokens,
         total_tokens: tokens.total(),
         amount,
+        currency,
         cost_breakdown,
         duration_ms,
         first_token_ms,

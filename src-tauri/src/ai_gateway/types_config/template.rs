@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::defaults::default_true;
-use super::price::{is_zero_f64, ContextPriceTier, OffPeakPrice};
+use super::price::{is_zero_f64, ContextPriceTier, Currency, OffPeakPrice};
 use super::protocol::{
     ErrorStrategy, QuotaStrategy, SyncStrategy, TransportStrategy, UpstreamProtocol,
 };
@@ -23,6 +23,8 @@ pub struct ProviderTemplateModel {
     pub protocol: Option<UpstreamProtocol>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub currency: Currency,
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub input: f64,
     #[serde(default, skip_serializing_if = "is_zero_f64")]
@@ -51,6 +53,7 @@ impl Default for ProviderTemplateModel {
             display_name: None,
             protocol: None,
             enabled: true,
+            currency: Currency::Usd,
             input: 0.0,
             cache_read: 0.0,
             cache_write: 0.0,

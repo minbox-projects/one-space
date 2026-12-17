@@ -5,7 +5,8 @@ use super::range::utc8_offset;
 use super::super::ModelPrice;
 use chrono::{Datelike, Timelike};
 
-/// Cost in US dollars for the four token tiers, prices are per million tokens.
+/// Cost in the price row's currency for the four token tiers; prices are per
+/// million tokens in that currency.
 ///
 /// Test-only reference arithmetic; production billing goes through
 /// [`compute_cost_at_time_with_breakdown`].
@@ -90,7 +91,8 @@ fn matches_off_peak_days(days: Option<&[u8]>, weekday: u32) -> bool {
     !has_valid
 }
 
-/// Cost in US dollars for the four token tiers.
+/// Cost in the price row's currency for the four token tiers; prices are per
+/// million tokens in that currency.
 ///
 /// If off-peak pricing configurations are present and `timestamp_ms` falls within an off-peak
 /// window in UTC+8, the first matching off-peak pricing tier is used; otherwise, the standard pricing tier is used.
@@ -128,7 +130,8 @@ fn format_context_tier_label(max_context: Option<u64>, prev_max: Option<u64>) ->
     }
 }
 
-/// Cost and frozen pricing details for the effective UTC+8 tier.
+/// Cost and frozen pricing details for the effective UTC+8 tier, in the price
+/// row's currency.
 pub fn compute_cost_at_time_with_breakdown(
     price: &ModelPrice,
     tokens: &UsageTokens,

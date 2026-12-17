@@ -27,6 +27,8 @@ import {
   resolveMappingContextWindow,
   resolveProviderPriceRow,
   selectPoolReasoningCoverageRow,
+  currencySymbol,
+  normalizeCurrency,
   type AggregatedModel,
   type GatewayModelPool,
   type GatewayUpstreamProtocol,
@@ -36,10 +38,11 @@ import {
 } from "@/lib/aiGateway";
 import { protocolShortLabel } from "./gatewayShared";
 
-function formatRate(value: number): string {
-  if (value === 0) return "$0";
+function formatRate(value: number, currency: ModelPrice["currency"]): string {
+  const symbol = currencySymbol(normalizeCurrency(currency));
+  if (value === 0) return `${symbol}0`;
   const str = value.toFixed(4);
-  return "$" + str.replace(/\.?0+$/, "");
+  return symbol + str.replace(/\.?0+$/, "");
 }
 
 function UpstreamPriceDisplay({
@@ -104,6 +107,7 @@ function UpstreamPriceDisplay({
     );
   }
 
+  const currency = normalizeCurrency(price.currency);
   const hasContextTiers = Boolean(price.context_tiers && price.context_tiers.length > 0);
   const hasOffPeaks = Boolean(price.off_peaks && price.off_peaks.length > 0);
   const showBasePrice = !hasContextTiers && !hasOffPeaks;
@@ -123,11 +127,11 @@ function UpstreamPriceDisplay({
           <Tag className="h-2.5 w-2.5 text-emerald-500 shrink-0" />
           <span className="font-semibold">{t("aiGatewayModelListPrice", "计价")}:</span>{" "}
           <span>
-            {t("aiGatewayModelListPriceInputShort", "入")} {formatRate(price.input)} / {t("aiGatewayModelListPriceOutputShort", "出")} {formatRate(price.output)}
+            {t("aiGatewayModelListPriceInputShort", "入")} {formatRate(price.input, currency)} / {t("aiGatewayModelListPriceOutputShort", "出")} {formatRate(price.output, currency)}
           </span>
           {price.cache_read > 0 ? (
             <span className="text-emerald-600/70 dark:text-emerald-400/70">
-              {" "}· {t("aiGatewayModelListPriceCacheReadShort", "读缓")} {formatRate(price.cache_read)}
+              {" "}· {t("aiGatewayModelListPriceCacheReadShort", "读缓")} {formatRate(price.cache_read, currency)}
             </span>
           ) : null}
         </span>
@@ -152,11 +156,11 @@ function UpstreamPriceDisplay({
                 <Layers className="h-2.5 w-2.5 text-indigo-500 shrink-0" />
                 <span className="font-semibold">{rangeLabel}:</span>{" "}
                 <span>
-                  {t("aiGatewayModelListPriceInputShort", "入")} {formatRate(tier.input)} / {t("aiGatewayModelListPriceOutputShort", "出")} {formatRate(tier.output)}
+                  {t("aiGatewayModelListPriceInputShort", "入")} {formatRate(tier.input, currency)} / {t("aiGatewayModelListPriceOutputShort", "出")} {formatRate(tier.output, currency)}
                 </span>
                 {tier.cache_read > 0 ? (
                   <span className="text-indigo-600/70 dark:text-indigo-400/70">
-                    {" "}· {t("aiGatewayModelListPriceCacheReadShort", "读缓")} {formatRate(tier.cache_read)}
+                    {" "}· {t("aiGatewayModelListPriceCacheReadShort", "读缓")} {formatRate(tier.cache_read, currency)}
                   </span>
                 ) : null}
               </span>
@@ -178,7 +182,7 @@ function UpstreamPriceDisplay({
                 <Moon className="h-2.5 w-2.5 text-amber-500 shrink-0" />
                 <span className="font-semibold">{timeRange}:</span>{" "}
                 <span>
-                  {t("aiGatewayModelListPriceInputShort", "入")} {formatRate(op.input)} / {t("aiGatewayModelListPriceOutputShort", "出")} {formatRate(op.output)}
+                  {t("aiGatewayModelListPriceInputShort", "入")} {formatRate(op.input, currency)} / {t("aiGatewayModelListPriceOutputShort", "出")} {formatRate(op.output, currency)}
                 </span>
               </span>
             );
@@ -222,7 +226,10 @@ function UpstreamPriceDisplay({
           <div className="flex items-center justify-between border-b pb-1 font-semibold text-[11px] text-foreground">
             <span>{t("aiGatewayModelListPriceDetailsTitle", "费率明细")}</span>
             <span className="text-[10px] font-normal text-muted-foreground">
-              {t("aiGatewayModelListPriceUnit", "$/1M tokens")}
+              {t("aiGatewayModelListPriceUnit", {
+                currency: currencySymbol(currency),
+                defaultValue: "{{currency}}/1M tokens",
+              })}
             </span>
           </div>
           <table className="w-full border-collapse text-[11px]">
@@ -240,10 +247,10 @@ function UpstreamPriceDisplay({
                 <td className="py-1 font-sans text-foreground/90 font-medium">
                   {t("aiGatewayModelListPriceStandardTier", "标准基准费率")}
                 </td>
-                <td className="py-1 text-right">{formatRate(price.input)}</td>
-                <td className="py-1 text-right">{formatRate(price.output)}</td>
-                <td className="py-1 text-right">{formatRate(price.cache_read)}</td>
-                <td className="py-1 text-right">{formatRate(price.cache_write)}</td>
+                <td className="py-1 text-right">{formatRate(price.input, currency)}</td>
+                <td className="py-1 text-right">{formatRate(price.output, currency)}</td>
+                <td className="py-1 text-right">{formatRate(price.cache_read, currency)}</td>
+                <td className="py-1 text-right">{formatRate(price.cache_write, currency)}</td>
               </tr>
               {price.context_tiers?.map((tier, idx) => {
                 const label =
@@ -258,10 +265,10 @@ function UpstreamPriceDisplay({
                       <Layers className="h-2.5 w-2.5 shrink-0" />
                       <span>{label}</span>
                     </td>
-                    <td className="py-1 text-right">{formatRate(tier.input)}</td>
-                    <td className="py-1 text-right">{formatRate(tier.output)}</td>
-                    <td className="py-1 text-right">{formatRate(tier.cache_read)}</td>
-                    <td className="py-1 text-right">{formatRate(tier.cache_write)}</td>
+                    <td className="py-1 text-right">{formatRate(tier.input, currency)}</td>
+                    <td className="py-1 text-right">{formatRate(tier.output, currency)}</td>
+                    <td className="py-1 text-right">{formatRate(tier.cache_read, currency)}</td>
+                    <td className="py-1 text-right">{formatRate(tier.cache_write, currency)}</td>
                   </tr>
                 );
               })}
@@ -271,10 +278,10 @@ function UpstreamPriceDisplay({
                     <Moon className="h-2.5 w-2.5 shrink-0" />
                     <span>{op.start_time}-{op.end_time}</span>
                   </td>
-                  <td className="py-1 text-right">{formatRate(op.input)}</td>
-                  <td className="py-1 text-right">{formatRate(op.output)}</td>
-                  <td className="py-1 text-right">{formatRate(op.cache_read)}</td>
-                  <td className="py-1 text-right">{formatRate(op.cache_write)}</td>
+                  <td className="py-1 text-right">{formatRate(op.input, currency)}</td>
+                  <td className="py-1 text-right">{formatRate(op.output, currency)}</td>
+                  <td className="py-1 text-right">{formatRate(op.cache_read, currency)}</td>
+                  <td className="py-1 text-right">{formatRate(op.cache_write, currency)}</td>
                 </tr>
               ))}
             </tbody>

@@ -99,16 +99,40 @@ pub struct ContextPriceTier {
     pub off_peaks: Vec<OffPeakPrice>,
 }
 
-/// Unit prices for one upstream model, in US dollars per million tokens.
+/// Currency of a price row or template model. Upstream catalog pricing and
+/// legacy configurations without the field are US dollars; adding a currency
+/// never converts the numeric rates.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Currency {
+    #[default]
+    Usd,
+    Cny,
+}
+
+impl Currency {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Usd => "USD",
+            Self::Cny => "CNY",
+        }
+    }
+}
+
+/// Unit prices for one upstream model, in units of `currency` per million
+/// tokens.
 ///
 /// Prices are matched against the upstream model name recorded at request time;
-/// a missing row means the request is unpriced. Editing prices never rewrites
-/// already-persisted usage records.
+/// a missing row means the request is unpriced. Off-peak and context tiers
+/// inherit this row's currency. Editing prices never rewrites already-persisted
+/// usage records.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ModelPrice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
     pub upstream_model: String,
+    #[serde(default)]
+    pub currency: Currency,
     #[serde(default)]
     pub input: f64,
     #[serde(default)]
@@ -128,6 +152,7 @@ impl Default for ModelPrice {
         Self {
             provider_id: None,
             upstream_model: String::new(),
+            currency: Currency::Usd,
             input: 0.0,
             cache_read: 0.0,
             cache_write: 0.0,

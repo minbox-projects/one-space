@@ -384,7 +384,7 @@ describe("UsageLogsPanel", () => {
     expect(within(table).getByText("Model")).toBeInTheDocument();
     expect(within(table).getByText("Latency")).toBeInTheDocument();
     expect(within(table).getByText("Tokens")).toBeInTheDocument();
-    expect(within(table).getByText("Cost ($)")).toBeInTheDocument();
+    expect(within(table).getByText("Cost")).toBeInTheDocument();
 
     const ths = table.querySelectorAll("th");
     expect(ths.length).toBe(6);
@@ -1980,7 +1980,7 @@ describe("UsageLogsPanel", () => {
     expect(detail).toHaveTextContent("$1.0000");
     expect(detail).toHaveTextContent("总");
     expect(detail).toHaveTextContent("$6.0000");
-    expect(detail).toHaveTextContent("美元 / 百万 tokens");
+    expect(detail).toHaveTextContent("USD / 百万 tokens");
   });
 
   it("AC-002 存在缓存写入 token 时额外展示 cache-write 费用与单价，总额为 $7.0000", async () => {
@@ -2314,7 +2314,7 @@ describe("UsageLogsPanel", () => {
 
     // REQ-001: the column is labeled Latency; the other five columns survive.
     expect(within(table).getByText("Latency")).toBeInTheDocument();
-    for (const header of ["Time", "Status", "Model", "Tokens", "Cost ($)"]) {
+    for (const header of ["Time", "Status", "Model", "Tokens", "Cost"]) {
       expect(within(table).getByText(header)).toBeInTheDocument();
     }
     expect(table.querySelectorAll("th").length).toBe(6);
@@ -3634,3 +3634,50 @@ describe("UsageLogsPanel 接口协议标签与流转提示", () => {
 
 
 
+
+describe("UsageLogsPanel 多币种日志", () => {
+  beforeEach(async () => {
+    resetTauriMocks();
+    await i18n.changeLanguage("en");
+  });
+
+  it("CNY 记录的行金额、费用标题与单价均使用 ¥/CNY", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "ai_gateway_request_logs") {
+        throw new Error(`Unhandled command: ${command}`);
+      }
+      return page({
+        total: 1,
+        records: [
+          record({
+            local_model: "cny-model",
+            amount: 7.5,
+            currency: "CNY",
+            cache_write_tokens: 0,
+            cost_breakdown: costBreakdown({
+              input_cost: 1.5,
+              output_cost: 6,
+              cache_read_cost: 1,
+              cache_write_cost: 0,
+            }),
+          }),
+        ],
+      });
+    });
+
+    renderWithProviders(<UsageLogsPanel />);
+    const table = await screen.findByTestId("ai-gateway-logs-ungrouped");
+    const row = within(table).getAllByTestId("ai-gateway-logs-row")[0];
+
+    expect(rowCostCell(row)).toHaveTextContent("¥7.5000");
+
+    const detail = costDetailContent(row);
+    expect(detail).toHaveTextContent("Fees (CNY)");
+    expect(detail).not.toHaveTextContent("Fees (USD)");
+    expect(detail).toHaveTextContent("CNY / million tokens");
+    expect(detail).toHaveTextContent("¥1.5000");
+    expect(detail).toHaveTextContent("¥6.0000");
+    expect(detail).toHaveTextContent("¥7.5000");
+    expect(detail).not.toHaveTextContent("$");
+  });
+});

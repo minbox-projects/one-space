@@ -1,8 +1,8 @@
 //! Persisted usage-log record types and aggregation results.
 
 use super::super::{
-    default_true, UpstreamProtocol, DEFAULT_USAGE_RETENTION_DAYS, MAX_USAGE_RETENTION_DAYS,
-    MIN_USAGE_RETENTION_DAYS,
+    default_true, Currency, UpstreamProtocol, DEFAULT_USAGE_RETENTION_DAYS,
+    MAX_USAGE_RETENTION_DAYS, MIN_USAGE_RETENTION_DAYS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -53,8 +53,8 @@ impl UsageResult {
     }
 }
 
-/// Effective USD-per-million rates and unrounded USD fees frozen for one row.
-/// The total remains exclusively in [`UsageLogRecord::amount`].
+/// Effective rates and unrounded fees frozen for one row, in the record's
+/// currency. The total remains exclusively in [`UsageLogRecord::amount`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UsageCostBreakdown {
     pub input_price: f64,
@@ -99,6 +99,9 @@ pub struct UsageLogRecord {
     pub total_tokens: u64,
     /// `None` when the upstream model had no matching price row at record time.
     pub amount: Option<f64>,
+    /// Currency of `amount` and `cost_breakdown`; legacy rows default to USD.
+    #[serde(default)]
+    pub currency: Currency,
     /// Record-time pricing details; absent for legacy or unmatched-price rows.
     #[serde(default)]
     pub cost_breakdown: Option<UsageCostBreakdown>,
@@ -210,6 +213,36 @@ impl UsageAccounting {
     };
 }
 
+/// Per-currency additive amount totals; serialized as `{"USD": f64, "CNY": f64}`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+pub struct CurrencyAmounts {
+    #[serde(rename = "USD", default)]
+    pub usd: f64,
+    #[serde(rename = "CNY", default)]
+    pub cny: f64,
+}
+
+impl CurrencyAmounts {
+    pub fn add_currency(&mut self, currency: Currency, amount: f64) {
+        match currency {
+            Currency::Usd => self.usd += amount,
+            Currency::Cny => self.cny += amount,
+        }
+    }
+
+    pub fn add(&mut self, other: &Self) {
+        self.usd += other.usd;
+        self.cny += other.cny;
+    }
+
+    pub fn get(&self, currency: Currency) -> f64 {
+        match currency {
+            Currency::Usd => self.usd,
+            Currency::Cny => self.cny,
+        }
+    }
+}
+
 /// Aggregated metrics shared by the stats cards, buckets and grouping rows.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct UsageMetrics {
@@ -219,7 +252,7 @@ pub struct UsageMetrics {
     pub cache_write_tokens: u64,
     pub output_tokens: u64,
     pub total_tokens: u64,
-    pub amount: f64,
+    pub amounts: CurrencyAmounts,
     pub unpriced_count: u32,
     /// Sum of `cache_read_tokens` over cache-eligible rows.
     pub cache_hit_tokens: u64,

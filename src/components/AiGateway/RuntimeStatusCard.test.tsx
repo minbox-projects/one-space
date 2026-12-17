@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { RuntimeStatusCard } from "./RuntimeStatusCard";
-import type { GatewayConfig, GatewayStatus } from "@/lib/aiGateway";
+import type { GatewayConfig, GatewayStatus, UsageStats } from "@/lib/aiGateway";
 
 function makeConfig(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
   return {
@@ -170,5 +170,50 @@ describe("RuntimeStatusCard 运行时状态卡片", () => {
         /Anthropic Messages API address copied|Anthropic Messages 接口地址已复制/i,
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("RuntimeStatusCard 多币种今日花费", () => {
+  function makeTodayStats(overrides: Partial<UsageStats> = {}): UsageStats {
+    return {
+      request_count: 3,
+      input_tokens: 10,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      output_tokens: 5,
+      total_tokens: 15,
+      amounts: { USD: 0, CNY: 0 },
+      unpriced_count: 0,
+      cache_hit_tokens: 0,
+      cache_eligible_tokens: 0,
+      cache_hit_rate_percent: null,
+      cache_rate_eligible_count: 0,
+      successful_request_count: 3,
+      granularity: "hour",
+      buckets: [],
+      models: [],
+      ...overrides,
+    };
+  }
+
+  it("并排展示 USD 与 CNY 今日花费且不跨币种相加", () => {
+    render(
+      <RuntimeStatusCard
+        status={mockStatusRunning}
+        config={mockConfig}
+        busy={false}
+        addressCopied={false}
+        onStart={vi.fn()}
+        onStop={vi.fn()}
+        onCopyAddress={vi.fn()}
+        todayStats={makeTodayStats({
+          amounts: { USD: 1.2345, CNY: 5.6789 },
+        })}
+      />,
+    );
+
+    const card = screen.getByTestId("ai-gateway-metric-tokens");
+    expect(card).toHaveTextContent("$1.2345 · ¥5.6789");
+    expect(card).not.toHaveTextContent("6.9134");
   });
 });

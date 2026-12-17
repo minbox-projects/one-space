@@ -776,7 +776,7 @@ function UsageLogsPanelComponent({
                     {t("aiGatewayLogsTokensColumn", "Tokens")}
                   </th>
                   <th className="px-3 py-2 text-left font-medium whitespace-nowrap">
-                    {t("aiGatewayLogsCostColumn", "Cost ($)")}
+                    {t("aiGatewayLogsCostColumn", "Cost")}
                   </th>
                 </tr>
               </thead>

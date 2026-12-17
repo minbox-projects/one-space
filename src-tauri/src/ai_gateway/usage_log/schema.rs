@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS usage_logs (
     resolved_reasoning_effort TEXT,
     native_reasoning TEXT,
     ingress_protocol TEXT,
-    upstream_protocol TEXT
+    upstream_protocol TEXT,
+    currency TEXT NOT NULL DEFAULT 'USD'
 );
 CREATE INDEX IF NOT EXISTS idx_usage_logs_timestamp ON usage_logs(timestamp_ms);
 CREATE INDEX IF NOT EXISTS idx_usage_logs_local_model ON usage_logs(local_model);
@@ -50,15 +51,15 @@ INSERT INTO usage_logs (
     output_tokens, total_tokens, amount, duration_ms, error_message, terminal,
     reasoning_effort, usage_semantics, usage_present, cache_accounting_valid,
     cost_breakdown, first_token_ms, avg_tps, resolved_reasoning_effort, native_reasoning,
-    ingress_protocol, upstream_protocol
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ingress_protocol, upstream_protocol, currency
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ";
 
 /// Semantics marker persisted for every newly written row.
 pub(in crate::ai_gateway) const CANONICAL_USAGE_SEMANTICS: &str = "canonical_v1";
 
 /// Column list of every record-producing `SELECT`, in [`record_from_row`] order.
-pub(super) const RECORD_COLUMNS: &str = "timestamp_ms, local_model, upstream_model, provider_id, provider_name, result, status, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, amount, duration_ms, error_message, terminal, reasoning_effort, cost_breakdown, first_token_ms, avg_tps, resolved_reasoning_effort, native_reasoning, ingress_protocol, upstream_protocol";
+pub(super) const RECORD_COLUMNS: &str = "timestamp_ms, local_model, upstream_model, provider_id, provider_name, result, status, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, amount, duration_ms, error_message, terminal, reasoning_effort, cost_breakdown, first_token_ms, avg_tps, resolved_reasoning_effort, native_reasoning, ingress_protocol, upstream_protocol, currency";
 
 /// Run one additive `ALTER TABLE ... ADD COLUMN`, treating a concurrent
 /// `duplicate column name` failure as success: two openers can both observe the
@@ -170,6 +171,14 @@ fn migrate_usage_logs(connection: &Connection) -> Result<(), String> {
             "ALTER TABLE usage_logs ADD COLUMN upstream_protocol TEXT",
         )?;
     }
+    // Additive currency column. Pre-existing rows default to USD and are never
+    // rewritten.
+    if !has_column("currency") {
+        add_usage_log_column(
+            connection,
+            "ALTER TABLE usage_logs ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'",
+        )?;
+    }
     Ok(())
 }
 
@@ -222,6 +231,7 @@ pub(super) fn insert_record(
             native_reasoning,
             ingress_protocol,
             upstream_protocol,
+            record.currency.as_str(),
         ])
         .map_err(|error| error.to_string())?;
     Ok(())

@@ -29,7 +29,7 @@ use crate::ai_gateway::{
     },
     usage_store::{query_work_stats, reset_query_work_stats},
     GatewayConfig, GatewayKey, GatewayUpstreamProvider, ModelMapping, ModelPool,
-    ModelPoolCandidate, ProviderDayCoverage, UpstreamProtocol, GATEWAY_CONFIG_SCHEMA_VERSION,
+    ModelPoolCandidate, ProviderDayCoverage, Currency, UpstreamProtocol, GATEWAY_CONFIG_SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -938,6 +938,7 @@ fn append_record(request: usize, attempt: usize, base_ms: i64) -> UsageLogRecord
         output_tokens: 5,
         total_tokens: 15,
         amount: Some(0.001),
+        currency: Currency::Usd,
         cost_breakdown: None,
         duration_ms: 5,
         error_message: None,
@@ -1028,6 +1029,7 @@ fn usage_record(index: usize, providers: usize, models: usize, days: usize, now_
         output_tokens: 5,
         total_tokens: 17,
         amount: if index % 7 == 0 { None } else { Some(0.001) },
+        currency: Currency::Usd,
         cost_breakdown: None,
         duration_ms: 5,
         error_message: if failure { Some("SAFE_FIXTURE_error".to_string()) } else { None },
@@ -1268,6 +1270,7 @@ fn history_record(day_index: usize, now_ms: i64) -> UsageLogRecord {
         output_tokens: 5,
         total_tokens: 15,
         amount: Some(0.001),
+        currency: Currency::Usd,
         cost_breakdown: None,
         duration_ms: 5,
         error_message: None,

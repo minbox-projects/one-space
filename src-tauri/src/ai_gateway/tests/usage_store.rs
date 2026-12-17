@@ -22,7 +22,7 @@ use crate::ai_gateway::usage_log::{
     UsageLogStore, UsageLogWriteStats, UsageResult,
 };
 use crate::ai_gateway::{
-    clear_provider_usage_summary_failure, clear_usage_clock_for_test,
+    clear_provider_usage_summary_failure, clear_usage_clock_for_test, Currency,
     inject_provider_usage_summary_failure, set_usage_clock_for_test,
 };
 use rusqlite::Connection;
@@ -1065,6 +1065,117 @@ fn additive_request_protocol_columns_open_twice_and_roundtrip_protocols() {
         Some("responses"),
         "the appended upstream protocol must round-trip unchanged: {json}"
     );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// Multi-currency usage logs: legacy rows default USD and CNY persists
+// ---------------------------------------------------------------------------
+
+/// A pre-currency database gains the additive currency column once, existing
+/// rows read as USD and serialize `"USD"`, legacy JSON payloads without the
+/// field parse as USD, and a newly appended CNY row round-trips through SQLite.
+#[test]
+fn legacy_usage_rows_without_currency_migrate_to_usd_and_cny_rows_round_trip() {
+    let (dir, db_path) = temp_db("usage-currency-legacy-migrate");
+
+    {
+        let connection = rusqlite::Connection::open(&db_path).expect("open legacy db");
+        connection
+            .execute_batch(
+                "CREATE TABLE usage_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp_ms INTEGER NOT NULL,
+                    local_model TEXT NOT NULL,
+                    upstream_model TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    provider_name TEXT NOT NULL,
+                    result TEXT NOT NULL,
+                    status INTEGER NOT NULL,
+                    input_tokens INTEGER NOT NULL,
+                    cache_read_tokens INTEGER NOT NULL,
+                    cache_write_tokens INTEGER NOT NULL,
+                    output_tokens INTEGER NOT NULL,
+                    total_tokens INTEGER NOT NULL,
+                    amount REAL,
+                    duration_ms INTEGER NOT NULL,
+                    error_message TEXT,
+                    terminal INTEGER NOT NULL DEFAULT 1,
+                    reasoning_effort TEXT,
+                    cost_breakdown TEXT,
+                    first_token_ms REAL,
+                    avg_tps REAL
+                );
+                INSERT INTO usage_logs (
+                    timestamp_ms, local_model, upstream_model, provider_id, provider_name,
+                    result, status, input_tokens, cache_read_tokens, cache_write_tokens,
+                    output_tokens, total_tokens, amount, duration_ms, error_message, terminal,
+                    reasoning_effort, cost_breakdown, first_token_ms, avg_tps
+                ) VALUES (1000, 'legacy-model', 'legacy-up', 'p-legacy', 'Legacy', 'success', 200,
+                    10, 2, 0, 5, 17, 0.25, 7, NULL, 1, NULL, NULL, NULL, NULL);",
+            )
+            .expect("create and seed the pre-change database");
+    }
+
+    let store = UsageLogStore::at(&db_path);
+    let legacy_rows = store.all_records().expect("read migrated legacy row");
+    assert_eq!(legacy_rows.len(), 1);
+    assert_eq!(legacy_rows[0].currency, Currency::Usd, "legacy rows default to USD");
+    assert_eq!(legacy_rows[0].amount, Some(0.25), "the historical amount is preserved");
+    let legacy_json = serde_json::to_value(&legacy_rows[0]).expect("legacy row serializes");
+    assert_eq!(
+        legacy_json.get("currency"),
+        Some(&Value::String("USD".to_string())),
+        "currency is always serialized: {legacy_json}"
+    );
+
+    let raw = rusqlite::Connection::open(&db_path).expect("open raw db after migration");
+    let stored_currency: String = raw
+        .query_row("SELECT currency FROM usage_logs WHERE local_model = 'legacy-model'", [], |row| row.get(0))
+        .expect("read migrated currency");
+    assert_eq!(stored_currency, "USD");
+    drop(raw);
+    let columns = {
+        let connection = rusqlite::Connection::open(&db_path).expect("open for schema check");
+        let mut statement = connection
+            .prepare("PRAGMA table_info(usage_logs)")
+            .expect("pragma table_info");
+        statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("query table_info")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("collect table_info")
+    };
+    assert_eq!(
+        columns.iter().filter(|name| name.as_str() == "currency").count(),
+        1,
+        "currency must be added exactly once: {columns:?}"
+    );
+
+    // A legacy JSON payload without `currency` parses as USD.
+    let mut legacy_payload =
+        serde_json::to_value(record("legacy-json", 0, true)).expect("fixture serializes");
+    legacy_payload
+        .as_object_mut()
+        .expect("record is an object")
+        .remove("currency");
+    let parsed: UsageLogRecord =
+        serde_json::from_value(legacy_payload).expect("legacy JSON parses");
+    assert_eq!(parsed.currency, Currency::Usd, "missing JSON currency defaults to USD");
+
+    // A newly appended CNY row persists and reads back as CNY.
+    let mut cny = record("currency-cny-row", 1000, true);
+    cny.currency = Currency::Cny;
+    store.append(&cny, 365).expect("append CNY row");
+    let rows = store.all_records().expect("read CNY row");
+    let stored = rows
+        .iter()
+        .find(|row| row.local_model == "currency-cny-row")
+        .expect("appended CNY row is present");
+    assert_eq!(stored.currency, Currency::Cny);
+    let stored_json = serde_json::to_value(stored).expect("CNY row serializes");
+    assert_eq!(stored_json["currency"], serde_json::json!("CNY"));
 
     let _ = fs::remove_dir_all(&dir);
 }

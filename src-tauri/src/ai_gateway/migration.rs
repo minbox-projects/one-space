@@ -11,12 +11,15 @@
 //! declared sidecar transport, given its canonical model-list URL and moved to
 //! the official inference base, and every legacy CommandCode identity rebound to
 //! the plan-scoped CommandCode Max template, and the pre-change Qianfan OpenAI
-//! default local aliases replaced by their shared upstream model ids; a usage
+//! default local aliases replaced by their shared upstream model ids, and
+//! every persisted price row and template model stamped with its USD currency; a usage
 //! database older than [`USAGE_DB_VERSION`] has its legacy `cancelled` rows
 //! deleted once (version below 1), then gains the durable provider/day summary
 //! tables, the one-shot retained-row backfill and the continuity boundary
-//! (version 2). The legacy file renames and the legacy gateway-marker predicate
-//! stay as this module's permanent compatibility surface.
+//! (version 2), and finally has its provider/day summary table upgraded to the
+//! per-currency key with legacy rows copied as USD (version 3). The legacy file
+//! renames and the legacy gateway-marker predicate stay as this module's
+//! permanent compatibility surface.
 
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Map, Value};
@@ -32,9 +35,10 @@ pub(in crate::ai_gateway) const LEGACY_USAGE_DB_FILE_NAME: &str = "api_gateway_u
 pub(in crate::ai_gateway) const LEGACY_GATEWAY_MARKER_KEY: &str = "api_gateway_gateway";
 
 /// Current usage-database version: the one-time cancelled-row cleanup (version
-/// 1) plus the additive provider/day summary tables, one-shot backfill and the
-/// continuity boundary (version 2).
-pub(in crate::ai_gateway) const USAGE_DB_VERSION: u32 = 2;
+/// 1), the additive provider/day summary tables, one-shot backfill and the
+/// continuity boundary (version 2), plus the per-currency provider/day summary
+/// key (version 3).
+pub(in crate::ai_gateway) const USAGE_DB_VERSION: u32 = 3;
 
 /// Provider-level runtime health keys that only mapping rows may carry now.
 const LEGACY_PROVIDER_RUNTIME_KEYS: [&str; 5] = [
@@ -135,6 +139,10 @@ const DEFAULT_MODEL_FIELD: &str = "default_model";
 const UPSTREAM_MODEL_FIELD: &str = "upstream_model";
 const PROTOCOL_FIELD: &str = "protocol";
 const ENABLED_FIELD: &str = "enabled";
+/// Currency field on persisted price rows and template models. The schema-12
+/// gate stamps missing entries with the legacy USD default.
+const CURRENCY_FIELD: &str = "currency";
+const DEFAULT_CURRENCY: &str = "USD";
 const MODEL_POOLS_FIELD: &str = "model_pools";
 const LOCAL_MODEL_FIELD: &str = "local_model";
 const SETTINGS_FIELD: &str = "settings";
@@ -979,6 +987,63 @@ fn migrate_qianfan_openai_shared_local_ids(object: &mut Map<String, Value>) -> b
     changed
 }
 
+/// Stamp the legacy USD currency onto every object entry that lacks one.
+/// Non-object entries are skipped, an existing currency (including CNY) is
+/// preserved, and a null value counts as missing. Reports whether the list
+/// changed; idempotent once every object entry carries a currency.
+fn stamp_missing_currency(entries: &mut [Value]) -> bool {
+    let mut changed = false;
+    for entry in entries.iter_mut() {
+        let Some(object) = entry.as_object_mut() else {
+            continue;
+        };
+        if matches!(object.get(CURRENCY_FIELD), None | Some(Value::Null)) {
+            object.insert(
+                CURRENCY_FIELD.to_string(),
+                Value::String(DEFAULT_CURRENCY.to_string()),
+            );
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Stamp missing currencies on every `model_prices` row and every persisted
+/// `provider_templates[].template.models[]` entry. Missing or malformed
+/// containers are tolerated and existing values and rates are untouched.
+/// Idempotent: a second pass finds nothing missing and reports no change.
+fn migrate_currency_defaults(object: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    if let Some(rows) = object
+        .get_mut("model_prices")
+        .and_then(Value::as_array_mut)
+    {
+        if stamp_missing_currency(rows) {
+            changed = true;
+        }
+    }
+    if let Some(states) = object
+        .get_mut(PROVIDER_TEMPLATES_FIELD)
+        .and_then(Value::as_array_mut)
+    {
+        for state in states.iter_mut() {
+            let Some(state) = state.as_object_mut() else {
+                continue;
+            };
+            let Some(template) = state.get_mut(TEMPLATE_FIELD).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let Some(models) = template.get_mut(MODELS_FIELD).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            if stamp_missing_currency(models) {
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Legacy provider-level single credential field, superseded by the ordered
 /// `keys` pool. This is the only non-test production source allowed to name it.
 const LEGACY_SINGLE_KEY_FIELD: &str = "api_key";
@@ -1127,68 +1192,84 @@ fn remove_legacy_gateway_proxy_url(object: &mut Map<String, Value>) -> bool {
 /// schema-7 value repairs the `models_url` and base URL; a schema-8 value only
 /// repoints the base URL; a schema-9 value only rebinds the CommandCode
 /// identities; a schema-10 value only replaces the Qianfan OpenAI aliases; a
-/// schema-11 or newer value is untouched. Missing fields are tolerated so a
-/// legacy shape can never fail the whole parse.
+/// schema-11 value only stamps missing currencies as USD; a schema-12 or newer
+/// value is untouched. Missing fields are tolerated so a legacy shape can never
+/// fail the whole parse.
 pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_version: u32) -> bool {
     if !config.is_object() {
         return false;
     }
-    if stored_version >= 11 {
+    if stored_version >= 12 {
         // Current and future files already carry the delivered shape; never
         // rerun a migration or downgrade their version.
         return false;
     }
-    if stored_version >= 10 {
-        // A schema-10 file already completed every earlier gate. Advancing it to
-        // schema 11 only replaces the Qianfan OpenAI default local aliases with
-        // their shared upstream model ids.
+    if stored_version >= 11 {
+        // A schema-11 file already completed every earlier gate. Advancing it to
+        // schema 12 only stamps missing price-row and template-model currencies
+        // as USD.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
-        return migrate_qianfan_openai_shared_local_ids(object);
+        return migrate_currency_defaults(object);
+    }
+    if stored_version >= 10 {
+        // A schema-10 file already completed every earlier gate. Advancing it to
+        // schema 12 replaces the Qianfan OpenAI default local aliases with their
+        // shared upstream model ids and stamps missing currencies.
+        let object = config
+            .as_object_mut()
+            .expect("config was checked to be an object");
+        let changed = migrate_qianfan_openai_shared_local_ids(object);
+        return changed | migrate_currency_defaults(object);
     }
     if stored_version >= 9 {
         // A schema-9 file already completed every earlier gate. Advancing it to
-        // schema 11 rebinds the legacy CommandCode identities to the CommandCode
-        // Max plan template and replaces the Qianfan OpenAI default aliases.
+        // schema 12 rebinds the legacy CommandCode identities to the CommandCode
+        // Max plan template, replaces the Qianfan OpenAI default aliases and
+        // stamps missing currencies.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
         let changed = migrate_commandcode_to_max(object);
-        return changed | migrate_qianfan_openai_shared_local_ids(object);
+        let changed = changed | migrate_qianfan_openai_shared_local_ids(object);
+        return changed | migrate_currency_defaults(object);
     }
     if stored_version >= 8 {
         // A schema-8 file already completed every earlier gate. Advancing it to
-        // schema 11 repoints the canonical OpenCode Zen Free upstream base,
-        // rebinds the legacy CommandCode identities and replaces the Qianfan
-        // OpenAI default aliases; it never reapplies an earlier migration.
+        // schema 12 repoints the canonical OpenCode Zen Free upstream base,
+        // rebinds the legacy CommandCode identities, replaces the Qianfan OpenAI
+        // default aliases and stamps missing currencies; it never reapplies an
+        // earlier migration.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
         let changed = migrate_opencode_zen_free_inference_base_url(object);
         let changed = changed | migrate_commandcode_to_max(object);
-        return changed | migrate_qianfan_openai_shared_local_ids(object);
+        let changed = changed | migrate_qianfan_openai_shared_local_ids(object);
+        return changed | migrate_currency_defaults(object);
     }
     if stored_version >= 7 {
         // A schema-7 file already completed every earlier gate. Advancing it to
-        // schema 11 repairs the canonical OpenCode Zen Free template `models_url`
-        // and base URL, rebinds the legacy CommandCode identities and replaces
-        // the Qianfan OpenAI default aliases, without reapplying an earlier
-        // migration.
+        // schema 12 repairs the canonical OpenCode Zen Free template `models_url`
+        // and base URL, rebinds the legacy CommandCode identities, replaces the
+        // Qianfan OpenAI default aliases and stamps missing currencies, without
+        // reapplying an earlier migration.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
         let changed = migrate_opencode_zen_free_template_models_url(object);
         let changed = changed | migrate_opencode_zen_free_inference_base_url(object);
         let changed = changed | migrate_commandcode_to_max(object);
-        return changed | migrate_qianfan_openai_shared_local_ids(object);
+        let changed = changed | migrate_qianfan_openai_shared_local_ids(object);
+        return changed | migrate_currency_defaults(object);
     }
     if stored_version >= 6 {
         // A schema-6 file already completed every earlier gate. Advancing it to
-        // schema 11 repairs the canonical OpenCode Zen Free template transport,
-        // `models_url` and base URL, rebinds the legacy CommandCode identities
-        // and replaces the Qianfan OpenAI default aliases, without reapplying an
-        // earlier binding migration.
+        // schema 12 repairs the canonical OpenCode Zen Free template transport,
+        // `models_url` and base URL, rebinds the legacy CommandCode identities,
+        // replaces the Qianfan OpenAI default aliases and stamps missing
+        // currencies, without reapplying an earlier binding migration.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
@@ -1196,14 +1277,15 @@ pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_ve
         let changed = changed | migrate_opencode_zen_free_template_models_url(object);
         let changed = changed | migrate_opencode_zen_free_inference_base_url(object);
         let changed = changed | migrate_commandcode_to_max(object);
-        return changed | migrate_qianfan_openai_shared_local_ids(object);
+        let changed = changed | migrate_qianfan_openai_shared_local_ids(object);
+        return changed | migrate_currency_defaults(object);
     }
     if stored_version >= 5 {
         // A schema-5 file already completed every earlier gate. Advancing it to
-        // schema 11 removes only the obsolete gateway-local proxy URL, repairs
+        // schema 12 removes only the obsolete gateway-local proxy URL, repairs
         // the canonical OpenCode Zen Free template transport, `models_url` and
-        // base URL, rebinds the legacy CommandCode identities and replaces the
-        // Qianfan OpenAI default aliases.
+        // base URL, rebinds the legacy CommandCode identities, replaces the
+        // Qianfan OpenAI default aliases and stamps missing currencies.
         let object = config
             .as_object_mut()
             .expect("config was checked to be an object");
@@ -1212,7 +1294,8 @@ pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_ve
         let changed = changed | migrate_opencode_zen_free_template_models_url(object);
         let changed = changed | migrate_opencode_zen_free_inference_base_url(object);
         let changed = changed | migrate_commandcode_to_max(object);
-        return changed | migrate_qianfan_openai_shared_local_ids(object);
+        let changed = changed | migrate_qianfan_openai_shared_local_ids(object);
+        return changed | migrate_currency_defaults(object);
     }
     // The schema-3 Zen-to-Go identity migration runs first so reachability and
     // price scoping see the migrated provider bindings and mappings.
@@ -1234,6 +1317,7 @@ pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_ve
     let Some(object) = config.as_object_mut() else {
         return changed;
     };
+    changed = changed | migrate_currency_defaults(object);
 
     if let Some(providers) = object.get_mut("providers").and_then(Value::as_array_mut) {
         for provider in providers.iter_mut() {
@@ -1335,13 +1419,15 @@ pub(in crate::ai_gateway) fn migrate_legacy_config(config: &mut Value, stored_ve
 /// repeated or concurrent opens never duplicate the work.
 ///
 /// Version below 1 deletes every legacy `result = 'cancelled'` row once; a
-/// version-1 database skips that step. Every older database then gains the
-/// additive provider/day summary tables, backfills retained terminal
-/// valid-result nonblank-provider rows exactly once and stamps the migration
-/// UTC+8 day as the continuous-recording boundary. A future version is left
-/// untouched and never downgraded. Any failure rolls the whole transaction back,
-/// leaving no partial summary table and no advanced marker so a later open can
-/// retry.
+/// version-1 database skips that step. Databases below version 2 gain the
+/// additive provider/day summary tables, backfill retained terminal
+/// valid-result nonblank-provider rows exactly once and stamp the migration
+/// UTC+8 day as the continuous-recording boundary. A version-2 database only
+/// upgrades the summary table to the per-currency key, copying every legacy row
+/// as USD and never running the one-shot backfill again. A future version is
+/// left untouched and never downgraded. Any failure rolls the whole transaction
+/// back, leaving no partial summary table and no advanced marker so a later
+/// open can retry.
 pub(in crate::ai_gateway) fn migrate_usage_database(
     connection: &mut Connection,
 ) -> Result<(), String> {
@@ -1369,8 +1455,11 @@ pub(in crate::ai_gateway) fn migrate_usage_database(
             .map_err(|error| error.to_string())?;
     }
     super::provider_usage::create_summary_tables(&transaction)?;
-    super::provider_usage::backfill_provider_summaries(&transaction)?;
-    super::provider_usage::stamp_continuity_boundary(&transaction)?;
+    super::provider_usage::upgrade_provider_summary_schema(&transaction)?;
+    if current < 2 {
+        super::provider_usage::backfill_provider_summaries(&transaction)?;
+        super::provider_usage::stamp_continuity_boundary(&transaction)?;
+    }
     transaction
         .pragma_update(None, "user_version", USAGE_DB_VERSION as i64)
         .map_err(|error| error.to_string())?;

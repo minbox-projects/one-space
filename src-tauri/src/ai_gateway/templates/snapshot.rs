@@ -1,8 +1,8 @@
 //! Raw provider-template snapshot shape and tolerant parsing.
 
 use super::super::types_config::{
-    ContextPriceTier, ErrorStrategy, OffPeakPrice, ProviderTemplate, ProviderTemplateModel,
-    QuotaStrategy, SyncStrategy, TransportStrategy, UpstreamProtocol,
+    ContextPriceTier, Currency, ErrorStrategy, OffPeakPrice, ProviderTemplate,
+    ProviderTemplateModel, QuotaStrategy, SyncStrategy, TransportStrategy, UpstreamProtocol,
 };
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -52,6 +52,8 @@ struct RawTemplateModel {
     protocol: Option<String>,
     #[serde(default = "crate::ai_gateway::types_config::default_true")]
     enabled: bool,
+    #[serde(default)]
+    currency: Currency,
     #[serde(default)]
     input: f64,
     #[serde(default)]
@@ -169,6 +171,7 @@ pub fn parse_template_snapshot(json: &str) -> Result<Vec<ProviderTemplate>, Stri
                 display_name: raw_model.display_name,
                 protocol,
                 enabled: raw_model.enabled,
+                currency: raw_model.currency,
                 input: raw_model.input,
                 cache_read: raw_model.cache_read,
                 cache_write: raw_model.cache_write,

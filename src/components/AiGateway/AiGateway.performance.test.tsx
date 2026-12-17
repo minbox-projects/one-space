@@ -151,7 +151,7 @@ function metrics(_index: number): UsageMetrics {
     cache_write_tokens: 0,
     output_tokens: 5,
     total_tokens: 16,
-    amount: 0.001,
+    amounts: { USD: 0.001, CNY: 0 },
     unpriced_count: 0,
     cache_hit_tokens: 1,
     cache_eligible_tokens: 11,
@@ -255,7 +255,7 @@ function providerHistory(): ProviderUsageHistory {
         request_count: 0,
         successful_request_count: 0,
         total_tokens: 0,
-        amount: 0,
+        amounts: { USD: 0, CNY: 0 },
       } : metrics(index),
     } as ProviderDailyEntry;
   });

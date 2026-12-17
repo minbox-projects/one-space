@@ -49,7 +49,7 @@ type HistoryMetrics = {
   cache_write_tokens: number;
   output_tokens: number;
   total_tokens: number;
-  amount: number;
+  amounts: { USD: number; CNY: number };
   unpriced_count: number;
   cache_hit_tokens: number;
   cache_eligible_tokens: number;
@@ -91,7 +91,7 @@ function metrics(overrides: Partial<HistoryMetrics> = {}): HistoryMetrics {
     cache_write_tokens: 0,
     output_tokens: 0,
     total_tokens: 0,
-    amount: 0,
+    amounts: { USD: 0, CNY: 0 },
     unpriced_count: 0,
     cache_hit_tokens: 0,
     cache_eligible_tokens: 0,
@@ -342,7 +342,7 @@ function crossYearHistory(): History {
           request_count: 18,
           successful_request_count: 18,
           total_tokens: 444,
-          amount: 0.25,
+          amounts: { USD: 0.25, CNY: 0 },
         }),
       },
       {
@@ -359,7 +359,7 @@ function crossYearHistory(): History {
           request_count: 0,
           successful_request_count: 0,
           total_tokens: 0,
-          amount: 0,
+          amounts: { USD: 0, CNY: 0 },
         }),
       },
       {
@@ -370,7 +370,7 @@ function crossYearHistory(): History {
           request_count: 23,
           successful_request_count: 23,
           total_tokens: 333,
-          amount: 0.5,
+          amounts: { USD: 0.5, CNY: 0 },
         }),
       },
     ],
@@ -403,7 +403,7 @@ describe("ProviderUsageHistoryPanel", () => {
         cumulative: metrics({
           request_count: 12,
           successful_request_count: 9,
-          amount: 1.5,
+          amounts: { USD: 1.5, CNY: 0 },
           unpriced_count: 2,
           cache_hit_tokens: 1,
           cache_eligible_tokens: 4,
@@ -1316,5 +1316,84 @@ describe("ProviderUsageHistoryPanel", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("ai-gateway-provider-history-template-tag")).not.toBeInTheDocument();
     });
+  });
+  it("多币种历史累计、每日行与花费趋势按币种分别展示与缩放", async () => {
+    state.identities = [
+      identity({ provider_id: "p-mix", provider_name: "MixCo" }),
+    ];
+    state.histories = {
+      "p-mix": history({
+        provider_id: "p-mix",
+        earliest_available_day: "2026-09-15",
+        continuity_start_day: "2026-09-15",
+        end_day: "2026-09-17",
+        cumulative: metrics({
+          request_count: 4,
+          amounts: { USD: 1.5, CNY: 10 },
+        }),
+        days: [
+          {
+            day: "2026-09-15",
+            coverage: "continuous",
+            ongoing: false,
+            metrics: metrics({
+              request_count: 1,
+              amounts: { USD: 0.25, CNY: 0 },
+            }),
+          },
+          {
+            day: "2026-09-16",
+            coverage: "continuous",
+            ongoing: false,
+            metrics: metrics({
+              request_count: 1,
+              amounts: { USD: 0, CNY: 8 },
+            }),
+          },
+          {
+            day: "2026-09-17",
+            coverage: "unavailable",
+            ongoing: false,
+            metrics: null,
+          },
+        ],
+      }),
+    };
+
+    const panel = await openProviderHistory();
+    await chooseProvider(panel, /MixCo/);
+    await waitFor(() =>
+      expect(
+        panel.getByTestId("ai-gateway-provider-history-days"),
+      ).toBeInTheDocument(),
+    );
+
+    const cumulative = panel.getByTestId(
+      "ai-gateway-provider-history-cumulative",
+    );
+    expect(cumulative).toHaveTextContent("$1.5 · ¥10");
+    expect(cumulative).not.toHaveTextContent("$11.5");
+
+    expect(
+      panel.getByTestId("ai-gateway-provider-history-day-2026-09-15"),
+    ).toHaveTextContent("$0.25");
+    expect(
+      panel.getByTestId("ai-gateway-provider-history-day-2026-09-16"),
+    ).toHaveTextContent("¥8");
+    expect(
+      panel.getByTestId("ai-gateway-provider-history-day-2026-09-17"),
+    ).toHaveTextContent("—");
+
+    const chart = panel.getByTestId("ai-gateway-provider-history-chart");
+    await chooseMetric(panel, /Cost/i);
+    const text = chartAccessibleText(chart);
+    expect(text).toContain("$0.25");
+    expect(text).toContain("¥8");
+    expect(text).not.toContain("$8.25");
+    expect(text).toContain(
+      i18n.t("aiGatewayProviderHistoryCoverageUnavailable", "Unavailable"),
+    );
+    expect(chart.querySelectorAll('[data-currency="USD"]')).toHaveLength(2);
+    expect(chart.querySelectorAll('[data-currency="CNY"]')).toHaveLength(2);
   });
 });

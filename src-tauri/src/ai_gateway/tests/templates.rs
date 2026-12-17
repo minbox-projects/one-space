@@ -24,9 +24,10 @@ use crate::ai_gateway::templates::{
     ProviderTemplateView,
 };
 use crate::ai_gateway::types_config::{
-    ErrorStrategy, GatewayConfig, GatewayKey, GatewayUpstreamProvider, KeyFailureKind, ModelMapping,
-    ModelPrice, ProviderTemplate, ProviderTemplateModel, ProviderTemplateState, QuotaStrategy,
-    SyncStrategy, TerminalSyncRecord, TransportStrategy, UpstreamKey, UpstreamProtocol,
+    ErrorStrategy, Currency, GatewayConfig, GatewayKey, GatewayUpstreamProvider, KeyFailureKind,
+    ModelMapping, ModelPrice, ProviderTemplate, ProviderTemplateModel, ProviderTemplateState,
+    QuotaStrategy, SyncStrategy, TerminalSyncRecord, TransportStrategy, UpstreamKey,
+    UpstreamProtocol,
 };
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -391,10 +392,10 @@ fn provider_template_views_expose_the_builtin_snapshot() {
     );
 }
 
-/// AC-002 / REQ-001: a template model serializes only its upstream name, an
-/// optional display name, an optional protocol and the always-present enabled
-/// flag; a model persisted without the flag reads as enabled and no price
-/// field ever appears.
+/// AC-002 / REQ-001: a template model serializes its upstream name, the
+/// always-present enabled flag and the always-present currency; a model
+/// persisted without either flag reads as enabled and USD, and no price field
+/// ever appears.
 #[test]
 fn template_model_serializes_the_reduced_shape_and_defaults_enabled() {
     let model = ProviderTemplateModel {
@@ -410,10 +411,11 @@ fn template_model_serializes_the_reduced_shape_and_defaults_enabled() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        vec!["enabled", "upstream_model"],
-        "the model shape must carry only the upstream name and the enabled flag"
+        vec!["currency", "enabled", "upstream_model"],
+        "the model shape must carry only the upstream name, enabled flag and currency"
     );
     assert_eq!(object["enabled"], json!(false), "enabled is always serialized");
+    assert_eq!(object["currency"], json!("USD"), "currency is always serialized");
 
     for removed in [
         "input",
@@ -432,6 +434,7 @@ fn template_model_serializes_the_reduced_shape_and_defaults_enabled() {
     let defaulted: ProviderTemplateModel =
         serde_json::from_value(json!({"upstream_model": "m"})).expect("a model without enabled loads");
     assert!(defaulted.enabled, "a model without the flag reads as enabled");
+    assert_eq!(defaulted.currency, Currency::Usd, "a model without currency reads as USD");
 
     let explicit: ProviderTemplateModel = serde_json::from_value(json!({
         "upstream_model": "m",
@@ -443,6 +446,24 @@ fn template_model_serializes_the_reduced_shape_and_defaults_enabled() {
     assert_eq!(explicit.display_name.as_deref(), Some("M"));
     assert_eq!(explicit.protocol, Some(UpstreamProtocol::Responses));
     assert!(!explicit.enabled);
+    assert_eq!(explicit.currency, Currency::Usd);
+}
+
+/// Snapshot parsing carries an explicit model currency and defaults a missing
+/// one to USD.
+#[test]
+fn parse_template_snapshot_reads_currency_defaulting_to_usd() {
+    let json = json!([{
+        "id": "t",
+        "models": [
+            {"upstream_model": "m-default"},
+            {"upstream_model": "m-cny", "currency": "CNY"}
+        ]
+    }])
+    .to_string();
+    let templates = parse_template_snapshot(&json).expect("snapshot must parse");
+    assert_eq!(templates[0].models[0].currency, Currency::Usd);
+    assert_eq!(templates[0].models[1].currency, Currency::Cny);
 }
 
 /// REQ-001: a template no longer serializes `snapshot_version`, while older
@@ -894,6 +915,81 @@ fn sync_accepts_data_models_root_and_string_shapes() {
         .map(|model| model.upstream_model.as_str())
         .collect();
     assert_eq!(ids, vec!["f", "g"]);
+}
+
+/// Source-imported pricing is USD per million tokens: an entry that provides
+/// pricing overrides the previous model's currency to USD (the numbers are
+/// taken verbatim), while an entry with no pricing preserves the previous
+/// model's currency and rates.
+#[test]
+fn sync_source_pricing_overrides_previous_currency_to_usd_and_absence_preserves_it() {
+    let mut priced_previous = template_model("priced-model", Some("Priced Model"), None, true);
+    priced_previous.currency = Currency::Cny;
+    priced_previous.input = 1.0;
+    priced_previous.output = 2.0;
+    let mut fallback_previous =
+        template_model("fallback-model", Some("Fallback Model"), None, true);
+    fallback_previous.currency = Currency::Cny;
+    fallback_previous.input = 3.0;
+    fallback_previous.output = 4.0;
+    let mut string_previous = template_model("string-model", Some("String Model"), None, true);
+    string_previous.currency = Currency::Cny;
+    string_previous.input = 5.0;
+    string_previous.output = 6.0;
+    let mut config = seeded_config(
+        UpstreamProtocol::ChatCompletions,
+        vec![priced_previous, fallback_previous, string_previous],
+    );
+    let body = json!({
+        "data": [
+            {
+                "id": "priced-model",
+                "name": "Priced Model",
+                "pricing": {"inputCost": 5.0, "outputCost": 10.0}
+            },
+            {"id": "fallback-model", "name": "Fallback Model"},
+            "string-model"
+        ]
+    })
+    .to_string();
+    let view = apply_template_sync_with(&mut config, "t", |_t| Ok(body.clone()), |_n| Ok(()))
+        .expect("the pricing payload must parse");
+
+    let priced = view
+        .template
+        .models
+        .iter()
+        .find(|model| model.upstream_model == "priced-model")
+        .expect("priced model");
+    assert_eq!(priced.currency, Currency::Usd, "source pricing is USD");
+    assert_eq!(priced.input, 5.0);
+    assert_eq!(priced.output, 10.0);
+    let fallback = view
+        .template
+        .models
+        .iter()
+        .find(|model| model.upstream_model == "fallback-model")
+        .expect("fallback model");
+    assert_eq!(
+        fallback.currency,
+        Currency::Cny,
+        "a source entry without pricing preserves the previous currency"
+    );
+    assert_eq!(fallback.input, 3.0);
+    assert_eq!(fallback.output, 4.0);
+    let string_model = view
+        .template
+        .models
+        .iter()
+        .find(|model| model.upstream_model == "string-model")
+        .expect("string model");
+    assert_eq!(
+        string_model.currency,
+        Currency::Cny,
+        "a bare string entry carries no pricing and preserves the previous currency"
+    );
+    assert_eq!(string_model.input, 5.0);
+    assert_eq!(string_model.output, 6.0);
 }
 
 /// AC-001 / AC-002 / REQ-001: `supported_endpoints` decides the protocol with
@@ -2075,6 +2171,52 @@ fn create_from_template_copies_enabled_models_only_and_writes_no_prices() {
         persisted.model_prices.is_empty(),
         "the persisted config must carry no price rows"
     );
+}
+
+/// Creating a provider from a template copies each enabled model's currency
+/// into its price row verbatim, alongside the unchanged numeric rates.
+#[test]
+fn create_from_template_copies_model_currency_into_price_rows() {
+    let mut config = GatewayConfig::default();
+    let mut cny_model = template_model("cny-model", Some("CNY Model"), None, true);
+    cny_model.currency = Currency::Cny;
+    cny_model.input = 7.0;
+    cny_model.output = 14.0;
+    let mut usd_model = template_model("usd-model", Some("USD Model"), None, true);
+    usd_model.currency = Currency::Usd;
+    usd_model.input = 1.0;
+    usd_model.output = 2.0;
+    seed_template(
+        &mut config,
+        template_with_models(
+            "t",
+            None,
+            UpstreamProtocol::ChatCompletions,
+            vec![cny_model, usd_model],
+        ),
+    );
+
+    let provider = apply_create_provider_from_template(
+        &mut config,
+        "t",
+        "Currency Provider",
+        "https://currency.example.com/v1",
+        UpstreamProtocol::ChatCompletions,
+        "sk-secret",
+        |_next| Ok(()),
+    )
+    .expect("a non-blank API key must create the provider");
+
+    let cny_row = find_price_row(&config, &provider.id, "cny-model")
+        .expect("the CNY model's price row");
+    assert_eq!(cny_row.currency, Currency::Cny);
+    assert_eq!(cny_row.input, 7.0, "the numeric rate must not be converted");
+    assert_eq!(cny_row.output, 14.0);
+    let usd_row = find_price_row(&config, &provider.id, "usd-model")
+        .expect("the USD model's price row");
+    assert_eq!(usd_row.currency, Currency::Usd);
+    assert_eq!(usd_row.input, 1.0);
+    assert_eq!(usd_row.output, 2.0);
 }
 
 /// Creating a provider from a template must carry the gateway display name:

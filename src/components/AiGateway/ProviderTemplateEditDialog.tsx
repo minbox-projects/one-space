@@ -25,6 +25,7 @@ import {
   formatContextWindow,
   formatContextWindowCompact,
   formatContextWindowDisplay,
+  normalizeCurrency,
   normalizeReasoningEfforts,
   parseContextWindowInput,
   priceRowToDraft,
@@ -145,11 +146,13 @@ export function ProviderTemplateEditDialog({
         seenModels.add(upstream);
         const priceRow: ModelPrice = {
           upstream_model: upstream,
+          currency: normalizeCurrency(m.currency),
           input: m.input ?? 0,
           cache_read: m.cache_read ?? 0,
           cache_write: m.cache_write ?? 0,
           output: m.output ?? 0,
           off_peaks: m.off_peaks ?? [],
+          context_tiers: m.context_tiers ?? [],
         };
         seeded.push(priceRowToDraft(priceRow, upstream, `price-${upstream}`));
       }
@@ -324,11 +327,13 @@ export function ProviderTemplateEditDialog({
           display_name: m.display_name?.trim() ? m.display_name.trim() : undefined,
           protocol: m.protocol ? m.protocol : undefined,
           enabled: m.enabled !== false,
+          currency: priceRow?.currency ?? normalizeCurrency(m.currency),
           input: priceRow?.input ?? m.input ?? 0,
           cache_read: priceRow?.cache_read ?? m.cache_read ?? 0,
           cache_write: priceRow?.cache_write ?? m.cache_write ?? 0,
           output: priceRow?.output ?? m.output ?? 0,
           off_peaks: priceRow?.off_peaks ?? m.off_peaks ?? [],
+          context_tiers: priceRow?.context_tiers ?? m.context_tiers ?? [],
           reasoning_efforts: reasoningEfforts.length > 0 ? reasoningEfforts : undefined,
           context_window: context.value,
         };

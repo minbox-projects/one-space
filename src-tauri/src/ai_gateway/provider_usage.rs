@@ -13,9 +13,10 @@
 //! each terminal row into the same transaction as its detail row.
 
 use super::usage_log::{
-    now_millis, TimeRange, UsageLogEntry, UsageLogStore, UsageMetrics, UsageResult,
-    ELIGIBLE_ROW_SQL, UNPRICED_ROW_SQL,
+    now_millis, TimeRange, CurrencyAmounts, UsageLogEntry, UsageLogStore, UsageMetrics,
+    UsageResult, ELIGIBLE_ROW_SQL, UNPRICED_ROW_SQL,
 };
+use super::Currency;
 use chrono::{NaiveDate, TimeZone};
 use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Serialize};
@@ -25,11 +26,13 @@ use std::collections::{HashMap, HashSet};
 const DAY_MS: i64 = 86_400_000;
 
 /// Additive provider/day summary and coverage tables. Keyed by exact provider ID
-/// plus the UTC+8 `YYYY-MM-DD` day; the metadata table records migration facts.
+/// plus the UTC+8 `YYYY-MM-DD` day and currency; the metadata table records
+/// migration facts.
 const SUMMARY_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS provider_daily_usage (
     provider_id TEXT NOT NULL,
     day TEXT NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
     provider_name TEXT NOT NULL,
     request_count INTEGER NOT NULL DEFAULT 0,
     successful_request_count INTEGER NOT NULL DEFAULT 0,
@@ -45,7 +48,7 @@ CREATE TABLE IF NOT EXISTS provider_daily_usage (
     cache_rate_eligible_count INTEGER NOT NULL DEFAULT 0,
     first_request_at_ms INTEGER NOT NULL,
     last_request_at_ms INTEGER NOT NULL,
-    PRIMARY KEY (provider_id, day)
+    PRIMARY KEY (provider_id, day, currency)
 );
 CREATE TABLE IF NOT EXISTS provider_usage_metadata (
     key TEXT PRIMARY KEY,
@@ -62,13 +65,13 @@ const CONTINUITY_START_DAY_KEY: &str = "continuity_start_day";
 /// cannot regress it.
 const SUMMARY_UPSERT_SQL: &str = "
 INSERT INTO provider_daily_usage (
-    provider_id, day, provider_name,
+    provider_id, day, currency, provider_name,
     request_count, successful_request_count,
     input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens,
     amount, unpriced_count, cache_hit_tokens, cache_eligible_tokens,
     cache_rate_eligible_count, first_request_at_ms, last_request_at_ms
-) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(provider_id, day) DO UPDATE SET
+) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(provider_id, day, currency) DO UPDATE SET
     provider_name = CASE
         WHEN excluded.last_request_at_ms >= provider_daily_usage.last_request_at_ms
         THEN excluded.provider_name
@@ -222,6 +225,71 @@ pub(in crate::ai_gateway) fn create_summary_tables(connection: &Connection) -> R
         .map_err(|error| error.to_string())
 }
 
+/// Upgrade an existing provider-summary table that predates the currency key.
+/// The old `(provider_id, day)` primary key is rebuilt to
+/// `(provider_id, day, currency)`; every legacy row is copied verbatim as USD.
+/// Idempotent: a table already carrying `currency` is left untouched.
+pub(in crate::ai_gateway) fn upgrade_provider_summary_schema(
+    connection: &Connection,
+) -> Result<(), String> {
+    if !has_table(connection, "provider_daily_usage")? {
+        return Ok(());
+    }
+    let mut statement = connection
+        .prepare("PRAGMA table_info(provider_daily_usage)")
+        .map_err(|error| error.to_string())?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|error| error.to_string())?;
+    drop(statement);
+    if columns.iter().any(|column| column == "currency") {
+        return Ok(());
+    }
+    connection
+        .execute_batch(
+            "DROP TABLE IF EXISTS provider_daily_usage_upgraded;
+             CREATE TABLE provider_daily_usage_upgraded (
+                 provider_id TEXT NOT NULL,
+                 day TEXT NOT NULL,
+                 currency TEXT NOT NULL DEFAULT 'USD',
+                 provider_name TEXT NOT NULL,
+                 request_count INTEGER NOT NULL DEFAULT 0,
+                 successful_request_count INTEGER NOT NULL DEFAULT 0,
+                 input_tokens INTEGER NOT NULL DEFAULT 0,
+                 cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                 cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+                 output_tokens INTEGER NOT NULL DEFAULT 0,
+                 total_tokens INTEGER NOT NULL DEFAULT 0,
+                 amount REAL NOT NULL DEFAULT 0,
+                 unpriced_count INTEGER NOT NULL DEFAULT 0,
+                 cache_hit_tokens INTEGER NOT NULL DEFAULT 0,
+                 cache_eligible_tokens INTEGER NOT NULL DEFAULT 0,
+                 cache_rate_eligible_count INTEGER NOT NULL DEFAULT 0,
+                 first_request_at_ms INTEGER NOT NULL,
+                 last_request_at_ms INTEGER NOT NULL,
+                 PRIMARY KEY (provider_id, day, currency)
+             );
+             INSERT INTO provider_daily_usage_upgraded (
+                 provider_id, day, currency, provider_name,
+                 request_count, successful_request_count,
+                 input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens,
+                 amount, unpriced_count, cache_hit_tokens, cache_eligible_tokens,
+                 cache_rate_eligible_count, first_request_at_ms, last_request_at_ms
+             )
+             SELECT provider_id, day, 'USD', provider_name,
+                    request_count, successful_request_count,
+                    input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens,
+                    amount, unpriced_count, cache_hit_tokens, cache_eligible_tokens,
+                    cache_rate_eligible_count, first_request_at_ms, last_request_at_ms
+             FROM provider_daily_usage;
+             DROP TABLE provider_daily_usage;
+             ALTER TABLE provider_daily_usage_upgraded RENAME TO provider_daily_usage;",
+        )
+        .map_err(|error| error.to_string())
+}
+
 /// One accumulated provider/day summary during backfill.
 struct DaySummary {
     provider_name: String,
@@ -256,7 +324,8 @@ pub(in crate::ai_gateway) fn backfill_provider_summaries(
             "SELECT provider_id, timestamp_ms, provider_name, result, \
                     input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, \
                     total_tokens, amount, \
-                    ({ELIGIBLE_ROW_SQL}) AS eligible, ({UNPRICED_ROW_SQL}) AS unpriced \
+                    ({ELIGIBLE_ROW_SQL}) AS eligible, ({UNPRICED_ROW_SQL}) AS unpriced, \
+                    currency \
              FROM usage_logs \
              WHERE terminal = 1 AND provider_id <> '' AND result IN ('success', 'failure') \
              ORDER BY timestamp_ms ASC, id ASC"
@@ -277,11 +346,12 @@ pub(in crate::ai_gateway) fn backfill_provider_summaries(
                 row.get::<_, Option<f64>>(9)?,
                 row.get::<_, i64>(10)?,
                 row.get::<_, i64>(11)?,
+                row.get::<_, Option<String>>(12)?,
             ))
         })
         .map_err(|error| error.to_string())?;
 
-    let mut summaries: HashMap<(String, String), DaySummary> = HashMap::new();
+    let mut summaries: HashMap<(String, String, Currency), DaySummary> = HashMap::new();
     for row in rows {
         let (
             provider_id,
@@ -296,6 +366,7 @@ pub(in crate::ai_gateway) fn backfill_provider_summaries(
             amount,
             eligible,
             unpriced,
+            currency,
         ) = row.map_err(|error| error.to_string())?;
         // A whitespace-only provider id is not a selectable identity: skip it
         // exactly like the empty id the query excludes, matching the nonblank
@@ -304,11 +375,15 @@ pub(in crate::ai_gateway) fn backfill_provider_summaries(
             continue;
         }
         let day = utc8_day_label(timestamp_ms);
+        let currency = match currency.as_deref() {
+            Some("CNY") => Currency::Cny,
+            _ => Currency::Usd,
+        };
         let success = result == "success";
         let eligible = eligible != 0;
         let unpriced = unpriced != 0;
         let summary = summaries
-            .entry((provider_id, day))
+            .entry((provider_id, day, currency))
             .or_insert_with(|| DaySummary {
                 provider_name: provider_name.clone(),
                 request_count: 0,
@@ -358,18 +433,19 @@ pub(in crate::ai_gateway) fn backfill_provider_summaries(
     let mut insert = connection
         .prepare(
             "INSERT INTO provider_daily_usage (
-                provider_id, day, provider_name, request_count, successful_request_count,
+                provider_id, day, currency, provider_name, request_count, successful_request_count,
                 input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens,
                 amount, unpriced_count, cache_hit_tokens, cache_eligible_tokens,
                 cache_rate_eligible_count, first_request_at_ms, last_request_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .map_err(|error| error.to_string())?;
-    for ((provider_id, day), summary) in summaries {
+    for ((provider_id, day, currency), summary) in summaries {
         insert
             .execute(rusqlite::params![
                 provider_id,
                 day,
+                currency.as_str(),
                 summary.provider_name,
                 summary.request_count,
                 summary.successful_request_count,
@@ -477,6 +553,7 @@ pub(in crate::ai_gateway) fn apply_summary_contributions(
             .execute(rusqlite::params![
                 record.provider_id,
                 day,
+                record.currency.as_str(),
                 record.provider_name,
                 success as i64,
                 record.input_tokens as i64,
@@ -505,31 +582,40 @@ pub(in crate::ai_gateway) fn apply_summary_contributions(
 // Store queries
 // ---------------------------------------------------------------------------
 
-fn metrics_from_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, UsageMetrics)> {
+fn metrics_from_summary_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(String, Currency, UsageMetrics)> {
     let day: String = row.get(0)?;
-    let cache_hit_tokens = row.get::<_, i64>(10)? as u64;
-    let cache_eligible_tokens = row.get::<_, i64>(11)? as u64;
+    let currency = match row.get::<_, Option<String>>(1)?.as_deref() {
+        Some("CNY") => Currency::Cny,
+        _ => Currency::Usd,
+    };
+    let cache_hit_tokens = row.get::<_, i64>(11)? as u64;
+    let cache_eligible_tokens = row.get::<_, i64>(12)? as u64;
     let cache_hit_rate_percent = if cache_eligible_tokens > 0 {
         Some(cache_hit_tokens as f64 * 100.0 / cache_eligible_tokens as f64)
     } else {
         None
     };
+    let mut amounts = CurrencyAmounts::default();
+    amounts.add_currency(currency, row.get::<_, f64>(9)?);
     Ok((
         day,
+        currency,
         UsageMetrics {
-            request_count: row.get::<_, i64>(1)? as u32,
-            input_tokens: row.get::<_, i64>(3)? as u64,
-            cache_read_tokens: row.get::<_, i64>(4)? as u64,
-            cache_write_tokens: row.get::<_, i64>(5)? as u64,
-            output_tokens: row.get::<_, i64>(6)? as u64,
-            total_tokens: row.get::<_, i64>(7)? as u64,
-            amount: row.get::<_, f64>(8)?,
-            unpriced_count: row.get::<_, i64>(9)? as u32,
+            request_count: row.get::<_, i64>(2)? as u32,
+            input_tokens: row.get::<_, i64>(4)? as u64,
+            cache_read_tokens: row.get::<_, i64>(5)? as u64,
+            cache_write_tokens: row.get::<_, i64>(6)? as u64,
+            output_tokens: row.get::<_, i64>(7)? as u64,
+            total_tokens: row.get::<_, i64>(8)? as u64,
+            amounts,
+            unpriced_count: row.get::<_, i64>(10)? as u32,
             cache_hit_tokens,
             cache_eligible_tokens,
             cache_hit_rate_percent,
-            cache_rate_eligible_count: row.get::<_, i64>(12)? as u32,
-            successful_request_count: row.get::<_, i64>(2)? as u32,
+            cache_rate_eligible_count: row.get::<_, i64>(13)? as u32,
+            successful_request_count: row.get::<_, i64>(3)? as u32,
         },
     ))
 }
@@ -542,7 +628,7 @@ fn accumulate_metrics(total: &mut UsageMetrics, add: &UsageMetrics) {
     total.cache_write_tokens += add.cache_write_tokens;
     total.output_tokens += add.output_tokens;
     total.total_tokens += add.total_tokens;
-    total.amount += add.amount;
+    total.amounts.add(&add.amounts);
     total.unpriced_count += add.unpriced_count;
     total.cache_hit_tokens += add.cache_hit_tokens;
     total.cache_eligible_tokens += add.cache_eligible_tokens;
@@ -571,7 +657,7 @@ impl UsageLogStore {
             if has_table(query.connection(), "provider_daily_usage")? {
                 let mut statement = query.prepare(
                     "SELECT provider_id, provider_name FROM provider_daily_usage \
-                     ORDER BY last_request_at_ms ASC, day ASC",
+                     ORDER BY last_request_at_ms ASC, day ASC, currency ASC",
                 )?;
                 let rows = statement
                     .query_map([], |row| {
@@ -658,18 +744,24 @@ impl UsageLogStore {
             if has_table(&transaction, "provider_daily_usage")? {
                 let mut statement = query.prepare_on(
                     &transaction,
-                    "SELECT day, request_count, successful_request_count, input_tokens, \
+                    "SELECT day, currency, request_count, successful_request_count, input_tokens, \
                             cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, \
                             amount, unpriced_count, cache_hit_tokens, cache_eligible_tokens, \
                             cache_rate_eligible_count \
-                     FROM provider_daily_usage WHERE provider_id = ? ORDER BY day ASC",
+                     FROM provider_daily_usage WHERE provider_id = ? \
+                     ORDER BY day ASC, currency ASC",
                 )?;
                 let rows = statement
                     .query_map([provider_id], metrics_from_summary_row)
                     .map_err(|error| error.to_string())?;
                 for row in rows {
-                    let (day, metrics) = row.map_err(|error| error.to_string())?;
-                    summaries.insert(day, metrics);
+                    let (day, _currency, metrics) = row.map_err(|error| error.to_string())?;
+                    // Several currency rows for one day merge into a single
+                    // per-day metrics value with separate currency amounts.
+                    accumulate_metrics(summaries.entry(day).or_default(), &metrics);
+                }
+                for metrics in summaries.values_mut() {
+                    derive_rate(metrics);
                 }
             }
             drop(transaction);

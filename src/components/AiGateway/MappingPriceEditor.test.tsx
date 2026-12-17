@@ -13,6 +13,7 @@ function blankDraft(
   return {
     id: "draft-0",
     upstream_model: "remote-a",
+    currency: "USD",
     input: "",
     cache_read: "",
     cache_write: "",
@@ -215,6 +216,36 @@ describe("MappingPriceEditor 映射行价格编辑器", () => {
     expect(
       screen.getByTestId("ai-gateway-off-peak-0-day-0-2"),
     ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("mapping_price_editor_switches_currency_without_converting_numbers", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderWithProviders(
+      <ControlledEditor initial={blankDraft({ input: "2.5", output: "10" })} onChange={onChange} />,
+    );
+
+    expect(screen.getByTestId("ai-gateway-price-0-currency-usd")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("ai-gateway-price-0-currency-cny")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByText("Price (USD / million tokens)")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("ai-gateway-price-0-currency-cny"));
+
+    expect(onChange).toHaveBeenLastCalledWith({ currency: "CNY" });
+    expect(screen.getByTestId("ai-gateway-price-0-currency-cny")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByText("Price (CNY / million tokens)")).toBeInTheDocument();
+    expect(screen.getByText("CNY / million tokens")).toBeInTheDocument();
+    expect(valueOf("ai-gateway-price-0-input")).toBe("2.5");
+    expect(valueOf("ai-gateway-price-0-output")).toBe("10");
   });
 
   it("mapping_price_editor_toggles_context_tiers_and_edits_limits_and_rates", async () => {

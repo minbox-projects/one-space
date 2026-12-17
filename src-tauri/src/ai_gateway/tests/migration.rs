@@ -11,8 +11,8 @@ use super::{config_path, isolated_temp_home, make_temp_dir};
 use crate::ai_gateway::migration::USAGE_DB_VERSION;
 use crate::ai_gateway::storage::read_config;
 use crate::ai_gateway::{
-    clear_usage_clock_for_test, set_usage_clock_for_test, LogFilter, ModelPrice, TimeRange,
-    UsageLogStore,
+    clear_usage_clock_for_test, set_usage_clock_for_test, Currency, LogFilter, ModelPrice,
+    TimeRange, UsageLogStore,
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -412,6 +412,7 @@ fn versionless_current_shape_fixture() -> Value {
             {
                 "provider_id": "p",
                 "upstream_model": "remote-a",
+                "currency": "USD",
                 "input": 1.5,
                 "cache_read": 0.25,
                 "cache_write": 0.5,
@@ -1966,14 +1967,14 @@ fn persisted_config_with_unknown_strategy_values_reads_with_generic_defaults() {
     );
 }
 
-/// The current configuration schema is pinned to 11 for the Qianfan OpenAI
-/// shared-local-id migration gate.
+/// The current configuration schema is pinned to 12 for the currency default
+/// stamping gate.
 #[test]
-fn gateway_config_schema_version_advances_to_eleven() {
+fn gateway_config_schema_version_advances_to_twelve() {
     assert_eq!(
         crate::ai_gateway::GATEWAY_CONFIG_SCHEMA_VERSION,
-        11,
-        "the Qianfan OpenAI shared-local-id migration must be gated by schema version 11"
+        12,
+        "the currency migration must be gated by schema version 12"
     );
 }
 
@@ -2011,7 +2012,8 @@ fn create_versioned_usage_db(path: &Path, user_version: i64) {
                 usage_semantics TEXT NOT NULL DEFAULT 'legacy',
                 usage_present INTEGER NOT NULL DEFAULT 0,
                 cache_accounting_valid INTEGER NOT NULL DEFAULT 0,
-                cost_breakdown TEXT
+                cost_breakdown TEXT,
+                currency TEXT NOT NULL DEFAULT 'USD'
             );
             CREATE INDEX idx_usage_logs_timestamp ON usage_logs(timestamp_ms);
             CREATE INDEX idx_usage_logs_local_model ON usage_logs(local_model);",
@@ -2037,6 +2039,7 @@ struct RawUsageRow {
     semantics: String,
     present: i64,
     valid: i64,
+    currency: String,
 }
 
 fn usage_row(
@@ -2066,6 +2069,7 @@ fn usage_row(
         semantics: "canonical_v1".to_string(),
         present: 1,
         valid: 1,
+        currency: "USD".to_string(),
     }
 }
 
@@ -2078,8 +2082,9 @@ fn insert_usage_row(path: &Path, row: &RawUsageRow) {
                 timestamp_ms, local_model, upstream_model, provider_id, provider_name,
                 result, status, input_tokens, cache_read_tokens, cache_write_tokens,
                 output_tokens, total_tokens, amount, duration_ms, error_message, terminal,
-                reasoning_effort, usage_semantics, usage_present, cache_accounting_valid, cost_breakdown
-            ) VALUES (?, ?, ?, ?, ?, ?, 200, ?, 0, 0, ?, ?, ?, 1, NULL, ?, NULL, ?, ?, ?, NULL)",
+                reasoning_effort, usage_semantics, usage_present, cache_accounting_valid,
+                cost_breakdown, currency
+            ) VALUES (?, ?, ?, ?, ?, ?, 200, ?, 0, 0, ?, ?, ?, 1, NULL, ?, NULL, ?, ?, ?, NULL, ?)",
             rusqlite::params![
                 row.timestamp_ms,
                 row.local_model,
@@ -2095,6 +2100,7 @@ fn insert_usage_row(path: &Path, row: &RawUsageRow) {
                 row.semantics,
                 row.present,
                 row.valid,
+                row.currency,
             ],
         )
         .expect("insert raw usage row");
@@ -2219,8 +2225,8 @@ fn usage_database_v0_backfills_once_and_preserves_original_fields() {
     assert_eq!(count_cancelled(&path), 1, "the fixture carries a cancelled row");
 
     assert_eq!(
-        USAGE_DB_VERSION, 2,
-        "Step 1 advances the usage database to version 2"
+        USAGE_DB_VERSION, 3,
+        "the per-currency summary key advances the usage database to version 3"
     );
 
     let store = UsageLogStore::at(&path);
@@ -2229,7 +2235,7 @@ fn usage_database_v0_backfills_once_and_preserves_original_fields() {
         .provider_usage_history("p1", now)
         .expect("backfilled provider history");
 
-    assert_eq!(raw_user_version(&path), 2, "the marker advances with the backfill");
+    assert_eq!(raw_user_version(&path), 3, "the marker advances with the backfill");
     assert_eq!(count_cancelled(&path), 0, "version 0 still runs the cancelled cleanup");
     assert!(
         has_table(&path, "provider_usage_metadata"),
@@ -2336,7 +2342,7 @@ fn usage_database_v1_skips_cancelled_cleanup_and_backfills() {
         .provider_usage_history("p1", now)
         .expect("backfilled history");
 
-    assert_eq!(raw_user_version(&path), 2);
+    assert_eq!(raw_user_version(&path), 3);
     assert_eq!(
         count_cancelled(&path),
         1,
@@ -2403,7 +2409,7 @@ fn failed_usage_migration_leaves_no_partial_summary_and_retries() {
     let history = store
         .provider_usage_history("p1", now)
         .expect("the retried migration must succeed");
-    assert_eq!(raw_user_version(&path), 2);
+    assert_eq!(raw_user_version(&path), 3);
     assert_eq!(history.earliest_available_day.as_deref(), Some("2026-09-10"));
     assert_eq!(history.cumulative.expect("cumulative").request_count, 1);
 
@@ -2502,7 +2508,7 @@ fn concurrent_usage_backfill_is_idempotent() {
             "every concurrent opener sees the single backfilled contribution"
         );
     }
-    assert_eq!(raw_user_version(&path), 2);
+    assert_eq!(raw_user_version(&path), 3);
     let final_history = UsageLogStore::at(&path)
         .provider_usage_history("p1", now)
         .expect("final history");
@@ -2562,6 +2568,7 @@ fn failed_backfill_after_partial_contributions_rolls_back_and_retries() {
             "CREATE TABLE IF NOT EXISTS provider_daily_usage (
                 provider_id TEXT NOT NULL,
                 day TEXT NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'USD',
                 provider_name TEXT NOT NULL,
                 request_count INTEGER NOT NULL DEFAULT 0,
                 successful_request_count INTEGER NOT NULL DEFAULT 0,
@@ -2577,7 +2584,7 @@ fn failed_backfill_after_partial_contributions_rolls_back_and_retries() {
                 cache_rate_eligible_count INTEGER NOT NULL DEFAULT 0,
                 first_request_at_ms INTEGER NOT NULL,
                 last_request_at_ms INTEGER NOT NULL,
-                PRIMARY KEY (provider_id, day)
+                PRIMARY KEY (provider_id, day, currency)
             );
             CREATE TRIGGER abort_second_backfill_summary
             AFTER INSERT ON provider_daily_usage
@@ -2624,7 +2631,7 @@ fn failed_backfill_after_partial_contributions_rolls_back_and_retries() {
     let retried = store
         .provider_usage_history("p1", now)
         .expect("the retried migration must succeed");
-    assert_eq!(raw_user_version(&path), 2, "the retry advances the marker");
+    assert_eq!(raw_user_version(&path), 3, "the retry advances the marker");
     assert_eq!(summary_row_count(&path, "p1"), 1);
     assert_eq!(summary_row_count(&path, "p2"), 1);
     assert_eq!(
@@ -3672,7 +3679,7 @@ fn commandcode_schema9_fixture(template_name: &str) -> Value {
 }
 
 /// AC-004: the first read of a schema-9 config rebinds a `commandcode` provider
-/// and its persisted template state to `commandcode-max`, stamps schema 11,
+/// and its persisted template state to `commandcode-max`, stamps schema 12,
 /// renames the default template name and removes the deleted legacy id while
 /// every user-maintained field survives unchanged.
 #[test]
@@ -3682,8 +3689,8 @@ fn commandcode_schema9_binding_migrates_to_max_and_preserves_user_data() {
 
     let loaded = read_config().expect("the schema-9 config must stay readable");
     assert_eq!(
-        loaded.schema_version, 11,
-        "the read must advance the persisted config to schema 11"
+        loaded.schema_version, 12,
+        "the read must advance the persisted config to schema 12"
     );
 
     let provider = loaded
@@ -3763,7 +3770,7 @@ fn commandcode_schema9_binding_migrates_to_max_and_preserves_user_data() {
     );
 
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(11));
+    assert_eq!(on_disk["schema_version"], json!(12));
     let disk_provider = on_disk["providers"]
         .as_array()
         .expect("providers")
@@ -3802,7 +3809,7 @@ fn commandcode_schema9_custom_template_name_is_preserved() {
     write_encrypted_config(&commandcode_schema9_fixture("My CC"));
 
     let loaded = read_config().expect("the schema-9 config must stay readable");
-    assert_eq!(loaded.schema_version, 11, "the read must stamp schema 11");
+    assert_eq!(loaded.schema_version, 12, "the read must stamp schema 12");
     let state = loaded
         .provider_templates
         .iter()
@@ -3851,7 +3858,7 @@ fn commandcode_schema9_duplicate_max_state_keeps_existing_and_drops_stale() {
     write_encrypted_config(&fixture);
 
     let loaded = read_config().expect("the duplicate-state config must migrate and read");
-    assert_eq!(loaded.schema_version, 11, "the read must stamp schema 11");
+    assert_eq!(loaded.schema_version, 12, "the read must stamp schema 12");
     let max_states: Vec<_> = loaded
         .provider_templates
         .iter()
@@ -3878,7 +3885,7 @@ fn commandcode_schema9_duplicate_max_state_keeps_existing_and_drops_stale() {
 
 /// AC-005 counterexample: an unbound provider and a provider bound to another
 /// template are never migrated even when their base URL is the CommandCode URL.
-/// The schema-9 read still has to stamp schema 11, so this fails until the
+/// The schema-9 read still has to stamp schema 12, so this fails until the
 /// version-gated migration exists.
 #[test]
 fn commandcode_schema9_url_only_and_other_template_providers_are_not_migrated() {
@@ -3914,7 +3921,7 @@ fn commandcode_schema9_url_only_and_other_template_providers_are_not_migrated() 
     write_encrypted_config(&fixture);
 
     let loaded = read_config().expect("the schema-9 config must stay readable");
-    assert_eq!(loaded.schema_version, 11, "a schema-9 read must stamp schema 11");
+    assert_eq!(loaded.schema_version, 12, "a schema-9 read must stamp schema 12");
 
     let url_only = loaded
         .providers
@@ -3965,7 +3972,7 @@ fn commandcode_schema9_url_only_and_other_template_providers_are_not_migrated() 
     assert_eq!(other_disk["template_id"], json!("other-template"));
 }
 
-/// AC-005: once migrated, a second read of the schema-11 file is byte-stable
+/// AC-005: once migrated, a second read of the schema-12 file is byte-stable
 /// and keeps the rebound identity.
 #[test]
 fn commandcode_schema10_migration_second_read_is_byte_stable() {
@@ -3974,21 +3981,21 @@ fn commandcode_schema10_migration_second_read_is_byte_stable() {
     let legacy_bytes = raw_config_bytes();
 
     let first = read_config().expect("the first read must migrate");
-    assert_eq!(first.schema_version, 11, "the first read must stamp schema 11");
+    assert_eq!(first.schema_version, 12, "the first read must stamp schema 12");
     let bytes_after_first = raw_config_bytes();
     assert_ne!(
         bytes_after_first, legacy_bytes,
         "the first read must persist the migrated bytes"
     );
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(11));
+    assert_eq!(on_disk["schema_version"], json!(12));
     assert_eq!(
         on_disk["providers"][0]["template_id"], json!("commandcode-max"),
         "the first read must persist the rebound provider"
     );
 
     let second = read_config().expect("the second read must succeed");
-    assert_eq!(second.schema_version, 11);
+    assert_eq!(second.schema_version, 12);
     assert_eq!(
         raw_config_bytes(),
         bytes_after_first,
@@ -3996,22 +4003,22 @@ fn commandcode_schema10_migration_second_read_is_byte_stable() {
     );
 }
 
-/// AC-005: a future schema-12 file is read without downgrade, rewrite or a
+/// AC-005: a future schema file is read without downgrade, rewrite or a
 /// Qianfan OpenAI migration, even when it carries a legacy `commandcode` binding.
 #[test]
-fn commandcode_future_schema12_file_is_not_downgraded_or_rewritten() {
+fn commandcode_future_schema_file_is_not_downgraded_or_rewritten() {
     let _home = isolated_temp_home("migration-commandcode-future-schema12");
     let mut fixture = commandcode_schema9_fixture("CommandCode");
-    // Schema 12 is the first version beyond the schema-11 gate: before the gate
-    // advances, this fixture is only schema 11, so this case is red too.
+    // A version beyond the current gate must stay untouched.
     fixture["schema_version"] = json!(crate::ai_gateway::GATEWAY_CONFIG_SCHEMA_VERSION + 1);
     write_encrypted_config(&fixture);
     let before = raw_config_bytes();
 
     let loaded = read_config().expect("a future-version config must stay readable");
     assert_eq!(
-        loaded.schema_version, 12,
-        "a schema-12 file must not be downgraded below the schema-11 gate"
+        loaded.schema_version,
+        crate::ai_gateway::GATEWAY_CONFIG_SCHEMA_VERSION + 1,
+        "a future-version file must not be downgraded"
     );
     let provider = loaded
         .providers
@@ -4036,7 +4043,7 @@ fn commandcode_future_schema12_file_is_not_downgraded_or_rewritten() {
     );
 }
 
-/// AC-005: a write failure during the schema-11 migration preserves the
+/// AC-005: a write failure during the schema-12 migration preserves the
 /// original encrypted bytes for retry on a later read.
 #[cfg(unix)]
 #[test]
@@ -4054,7 +4061,7 @@ fn commandcode_migration_failed_rewrite_preserves_bytes_and_retries() {
 
     let migrated = read_config().expect("the read must still return the migrated value");
     assert_eq!(
-        migrated.schema_version, 11,
+        migrated.schema_version, 12,
         "the in-memory value must be migrated even when the rewrite fails"
     );
     let provider = migrated
@@ -4071,11 +4078,11 @@ fn commandcode_migration_failed_rewrite_preserves_bytes_and_retries() {
 
     drop(_restore);
     let completed = read_config().expect("the retry read must succeed");
-    assert_eq!(completed.schema_version, 11);
+    assert_eq!(completed.schema_version, 12);
     let on_disk = decrypted_config_json();
     assert_eq!(
         on_disk["schema_version"],
-        json!(11),
+        json!(12),
         "the retry must persist the migration"
     );
     let disk_provider = on_disk["providers"]
@@ -4235,7 +4242,7 @@ fn schema10_qianfan_default_aliases_fixture() -> Value {
 
 /// AC-002: a schema-10 read rewrites every default alias in the OpenAI template
 /// state, bound mappings, pool candidate and fallback to the shared upstream id,
-/// preserves all declared fields and the Anthropic aliases, stamps schema 11 and
+/// preserves all declared fields and the Anthropic aliases, stamps schema 12 and
 /// becomes byte-stable on the next read.
 #[test]
 fn schema10_qianfan_openai_default_aliases_migrate_to_shared_ids() {
@@ -4244,8 +4251,8 @@ fn schema10_qianfan_openai_default_aliases_migrate_to_shared_ids() {
 
     let loaded = read_config().expect("the schema-10 config must stay readable");
     assert_eq!(
-        loaded.schema_version, 11,
-        "the Qianfan read must stamp schema 11"
+        loaded.schema_version, 12,
+        "the Qianfan read must stamp schema 12"
     );
 
     let openai = loaded
@@ -4352,7 +4359,7 @@ fn schema10_qianfan_openai_default_aliases_migrate_to_shared_ids() {
     assert_eq!(pool.fallback_models, vec!["glm-5.3"]);
 
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(11));
+    assert_eq!(on_disk["schema_version"], json!(12));
     let disk_states = on_disk["provider_templates"]
         .as_array()
         .expect("provider_templates");
@@ -4509,7 +4516,7 @@ fn schema10_qianfan_collision_fixture(with_pool: bool) -> Value {
 
 /// AC-003: custom ids, unlisted aliases, an already-used target id and a custom
 /// template alias are preserved; a colliding rename is skipped so the provider
-/// gains no duplicate local ids. The read still advances to schema 11.
+/// gains no duplicate local ids. The read still advances to schema 12.
 #[test]
 fn schema10_qianfan_openai_custom_and_colliding_ids_are_preserved() {
     let _home = isolated_temp_home("migration-qianfan-collisions");
@@ -4517,8 +4524,8 @@ fn schema10_qianfan_openai_custom_and_colliding_ids_are_preserved() {
 
     let loaded = read_config().expect("the schema-10 config must stay readable");
     assert_eq!(
-        loaded.schema_version, 11,
-        "the collision config must still be stamped schema 11"
+        loaded.schema_version, 12,
+        "the collision config must still be stamped schema 12"
     );
 
     let provider = loaded
@@ -4586,7 +4593,7 @@ fn schema10_qianfan_openai_custom_and_colliding_ids_are_preserved() {
     );
 
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(11));
+    assert_eq!(on_disk["schema_version"], json!(12));
     let disk_mappings = on_disk["providers"][0]["mappings"]
         .as_array()
         .expect("persisted mappings");
@@ -4614,8 +4621,8 @@ fn schema10_qianfan_openai_skipped_mapping_keeps_pool_references() {
 
     let loaded = read_config().expect("the schema-10 config must stay readable");
     assert_eq!(
-        loaded.schema_version, 11,
-        "the skipped-mapping config must still be stamped schema 11"
+        loaded.schema_version, 12,
+        "the skipped-mapping config must still be stamped schema 12"
     );
 
     let provider = loaded
@@ -4653,7 +4660,7 @@ fn schema10_qianfan_openai_skipped_mapping_keeps_pool_references() {
     assert_eq!(serving.upstream_model, candidate.upstream_model);
 
     let on_disk = decrypted_config_json();
-    assert_eq!(on_disk["schema_version"], json!(11));
+    assert_eq!(on_disk["schema_version"], json!(12));
     let disk_pool = on_disk["model_pools"]
         .as_array()
         .expect("model_pools")
@@ -4704,17 +4711,17 @@ fn schema10_config_read_creates_one_time_pre_schema11_backup() {
         .join("ai_gateway.json.bak-pre-schema11");
     let _ = fs::remove_file(&backup_path);
 
-    // First read migrates the schema-10 shape to schema 11.
+    // First read migrates the schema-10 shape to schema 12.
     let loaded = read_config().expect("the schema-10 config must stay readable");
     assert_eq!(
-        loaded.schema_version, 11,
-        "the migrated config must carry schema version 11"
+        loaded.schema_version, 12,
+        "the migrated config must carry schema version 12"
     );
     let on_disk = decrypted_config_json();
     assert_eq!(
         on_disk.get("schema_version").and_then(Value::as_u64),
-        Some(11),
-        "the decrypted on-disk config must be stamped schema 11: {on_disk}"
+        Some(12),
+        "the decrypted on-disk config must be stamped schema 12: {on_disk}"
     );
 
     // The one-time backup holds exactly the pre-migration encrypted bytes.
@@ -4752,12 +4759,478 @@ fn schema10_config_read_creates_one_time_pre_schema11_backup() {
         decrypted_config_json()
             .get("schema_version")
             .and_then(Value::as_u64),
-        Some(11),
-        "the on-disk config must stay at schema 11"
+        Some(12),
+        "the on-disk config must stay at schema 12"
     );
     assert_eq!(
         raw_config_bytes(),
         bytes_after_first,
         "a second read must not rewrite the config bytes"
     );
+}
+
+/// Schema 11 → 12: every persisted `model_prices` row and every persisted
+/// `provider_templates[].template.models[]` entry missing `currency` receives
+/// `USD`; an existing `CNY` value and the numeric rates are preserved;
+/// malformed entries are tolerated and a second pass is a no-op. Older
+/// versions also run this gate after their own migrations.
+#[test]
+fn currency_schema11_migration_stamps_usd_on_price_rows_and_template_models() {
+    let mut config = json!({
+        "schema_version": 11,
+        "model_prices": [
+            {"provider_id": "p", "upstream_model": "remote-a", "input": 1.5},
+            {"provider_id": "p", "upstream_model": "remote-b", "input": 2.5, "currency": "CNY"},
+            "malformed-row"
+        ],
+        "provider_templates": [
+            {
+                "template_id": "tpl",
+                "template": {
+                    "id": "tpl",
+                    "models": [
+                        {"upstream_model": "remote-a", "input": 1.5},
+                        {"upstream_model": "remote-b", "currency": "CNY"},
+                        "malformed-model"
+                    ]
+                }
+            },
+            {"template_id": "no-template"},
+            {"template_id": "bad-models", "template": {"id": "bad", "models": "not-an-array"}}
+        ]
+    });
+    assert!(
+        crate::ai_gateway::migration::migrate_legacy_config(&mut config, 11),
+        "a schema-11 config must be changed by the currency gate"
+    );
+    assert_eq!(config["model_prices"][0]["currency"], json!("USD"));
+    assert_eq!(config["model_prices"][0]["input"], json!(1.5));
+    assert_eq!(config["model_prices"][1]["currency"], json!("CNY"));
+    assert_eq!(config["model_prices"][1]["input"], json!(2.5));
+    assert_eq!(config["provider_templates"][0]["template"]["models"][0]["currency"], json!("USD"));
+    assert_eq!(config["provider_templates"][0]["template"]["models"][1]["currency"], json!("CNY"));
+    assert!(
+        !crate::ai_gateway::migration::migrate_legacy_config(&mut config, 11),
+        "a second pass over the stamped config must be a no-op"
+    );
+
+    // An older version runs the same currency gate after its earlier gates.
+    let mut older = json!({
+        "providers": [{
+            "id": "p",
+            "name": "P",
+            "base_url": "https://p.example.com/v1",
+            "api_key": "sk-p",
+            "protocol": "chat_completions",
+            "mappings": [{"local_model": "remote-a", "upstream_model": "remote-a", "enabled": true}]
+        }],
+        "model_prices": [{"provider_id": "p", "upstream_model": "remote-a"}],
+        "provider_templates": [{
+            "template_id": "tpl",
+            "template": {"id": "tpl", "models": [{"upstream_model": "remote-a"}]}
+        }]
+    });
+    assert!(crate::ai_gateway::migration::migrate_legacy_config(&mut older, 4));
+    assert_eq!(older["model_prices"][0]["currency"], json!("USD"));
+    assert_eq!(older["provider_templates"][0]["template"]["models"][0]["currency"], json!("USD"));
+}
+
+/// Schema 11 → 12 through the encrypted read boundary: the migrated config is
+/// stamped at schema 12, the missing currency becomes USD and an explicit CNY
+/// row survives both the read and the serialized on-disk shape.
+#[test]
+fn currency_schema11_config_read_stamps_usd_and_preserves_cny() {
+    let _home = isolated_temp_home("migration-currency-schema11");
+    write_encrypted_config(&json!({
+        "schema_version": 11,
+        "enabled": true,
+        "providers": [{
+            "id": "p-currency",
+            "name": "Provider P",
+            "base_url": "https://p.example.com/v1",
+            "keys": [super::pool_key("k", "Default", "sk-currency", true)],
+            "protocol": "chat_completions",
+            "mappings": [
+                {"local_model": "local-a", "upstream_model": "remote-a", "enabled": true},
+                {"local_model": "local-b", "upstream_model": "remote-b", "enabled": true}
+            ]
+        }],
+        "model_prices": [
+            {"provider_id": "p-currency", "upstream_model": "remote-a", "input": 1.5},
+            {"provider_id": "p-currency", "upstream_model": "remote-b", "input": 2.5, "currency": "CNY"}
+        ],
+        "provider_templates": [{
+            "template_id": "tpl",
+            "template": {
+                "id": "tpl",
+                "name": "T",
+                "base_url": "https://tpl.example.com/v1",
+                "protocol": "chat_completions",
+                "models": [
+                    {"upstream_model": "remote-a", "input": 1.5},
+                    {"upstream_model": "remote-b", "currency": "CNY"}
+                ]
+            }
+        }]
+    }));
+
+    let loaded = read_config().expect("the schema-11 config must stay readable");
+    assert_eq!(loaded.schema_version, 12, "the read must stamp schema 12");
+
+    let row_a = loaded
+        .model_prices
+        .iter()
+        .find(|row| row.upstream_model == "remote-a")
+        .expect("remote-a row");
+    assert_eq!(row_a.currency, Currency::Usd);
+    assert_eq!(row_a.input, 1.5, "the numeric rate must not be converted");
+    let row_b = loaded
+        .model_prices
+        .iter()
+        .find(|row| row.upstream_model == "remote-b")
+        .expect("remote-b row");
+    assert_eq!(row_b.currency, Currency::Cny);
+    assert_eq!(row_b.input, 2.5);
+
+    let state = loaded
+        .provider_templates
+        .iter()
+        .find(|state| state.template_id == "tpl")
+        .expect("persisted template state");
+    let models = &state.template.as_ref().expect("template").models;
+    let model_a = models
+        .iter()
+        .find(|model| model.upstream_model == "remote-a")
+        .expect("remote-a template model");
+    assert_eq!(model_a.currency, Currency::Usd);
+    let model_b = models
+        .iter()
+        .find(|model| model.upstream_model == "remote-b")
+        .expect("remote-b template model");
+    assert_eq!(model_b.currency, Currency::Cny);
+
+    let on_disk = decrypted_config_json();
+    assert_eq!(on_disk["schema_version"], json!(12));
+    let disk_price_a = on_disk["model_prices"]
+        .as_array()
+        .expect("model_prices")
+        .iter()
+        .find(|row| row["upstream_model"] == "remote-a")
+        .expect("on-disk remote-a row");
+    assert_eq!(disk_price_a["currency"], json!("USD"));
+    let disk_price_b = on_disk["model_prices"]
+        .as_array()
+        .expect("model_prices")
+        .iter()
+        .find(|row| row["upstream_model"] == "remote-b")
+        .expect("on-disk remote-b row");
+    assert_eq!(disk_price_b["currency"], json!("CNY"));
+    let disk_model_a = on_disk["provider_templates"][0]["template"]["models"]
+        .as_array()
+        .expect("template models")
+        .iter()
+        .find(|model| model["upstream_model"] == "remote-a")
+        .expect("on-disk remote-a template model");
+    assert_eq!(disk_model_a["currency"], json!("USD"));
+    let disk_model_b = on_disk["provider_templates"][0]["template"]["models"]
+        .as_array()
+        .expect("template models")
+        .iter()
+        .find(|model| model["upstream_model"] == "remote-b")
+        .expect("on-disk remote-b template model");
+    assert_eq!(disk_model_b["currency"], json!("CNY"));
+}
+
+/// A schema-12 or newer config is untouched by the currency gate: no currency
+/// field is injected and the migration reports no change.
+#[test]
+fn currency_migration_leaves_schema12_and_future_configs_untouched() {
+    for version in [12u32, 13u32] {
+        let mut config = json!({
+            "schema_version": version,
+            "model_prices": [{"provider_id": "p", "upstream_model": "remote-a"}],
+            "provider_templates": [{
+                "template_id": "tpl",
+                "template": {"id": "tpl", "models": [{"upstream_model": "remote-a"}]}
+            }]
+        });
+        assert!(
+            !crate::ai_gateway::migration::migrate_legacy_config(&mut config, version),
+            "schema {version} must not run the currency migration"
+        );
+        assert!(
+            config["model_prices"][0].get("currency").is_none(),
+            "schema {version} must not gain a currency field on price rows"
+        );
+        assert!(
+            config["provider_templates"][0]["template"]["models"][0]
+                .get("currency")
+                .is_none(),
+            "schema {version} must not gain a currency field on template models"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Multi-currency provider summary migration (version 3)
+// ---------------------------------------------------------------------------
+
+/// The version-2 backfill groups retained detail rows by
+/// `(provider_id, day, currency)` and writes each currency's own summary row.
+#[test]
+fn usage_database_backfill_groups_provider_summaries_by_currency() {
+    set_usage_clock_for_test(super::rfc3339_millis("2026-09-20T10:00:00+08:00"));
+    let dir = make_temp_dir("migration-mixed-currency-backfill");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("ai_gateway_usage.db");
+    create_versioned_usage_db(&path, 1);
+
+    let day_one = super::rfc3339_millis("2026-09-10T12:00:00+08:00");
+    insert_usage_row(
+        &path,
+        &usage_row(day_one, "p1", "success", true, Some(0.5), 10, 5),
+    );
+    let mut cny = usage_row(day_one + 1_000, "p1", "success", true, Some(2.0), 4, 1);
+    cny.currency = "CNY".to_string();
+    insert_usage_row(&path, &cny);
+    insert_usage_row(
+        &path,
+        &usage_row(
+            super::rfc3339_millis("2026-09-11T12:00:00+08:00"),
+            "p1",
+            "success",
+            true,
+            Some(0.25),
+            2,
+            1,
+        ),
+    );
+
+    let store = UsageLogStore::at(&path);
+    let now = super::rfc3339_millis("2026-09-20T12:00:00+08:00");
+    let history = store
+        .provider_usage_history("p1", now)
+        .expect("backfilled mixed-currency history");
+    assert_eq!(raw_user_version(&path), 3);
+
+    let first = history
+        .days
+        .iter()
+        .find(|entry| entry.day == "2026-09-10")
+        .and_then(|entry| entry.metrics)
+        .expect("day one metrics");
+    assert_eq!(first.request_count, 2, "both currency rows merge into one day");
+    assert_eq!(first.total_tokens, 20);
+    assert!((first.amounts.usd - 0.5).abs() < 1e-9);
+    assert!((first.amounts.cny - 2.0).abs() < 1e-9);
+
+    let second = history
+        .days
+        .iter()
+        .find(|entry| entry.day == "2026-09-11")
+        .and_then(|entry| entry.metrics)
+        .expect("day two metrics");
+    assert_eq!(second.request_count, 1);
+    assert!((second.amounts.usd - 0.25).abs() < 1e-9);
+    assert_eq!(second.amounts.cny, 0.0);
+
+    let cumulative = history.cumulative.expect("cumulative");
+    assert_eq!(cumulative.request_count, 3);
+    assert!((cumulative.amounts.usd - 0.75).abs() < 1e-9);
+    assert!((cumulative.amounts.cny - 2.0).abs() < 1e-9);
+
+    let connection = Connection::open(&path).expect("open raw summary db");
+    let mut statement = connection
+        .prepare(
+            "SELECT day, currency, amount FROM provider_daily_usage \
+             WHERE provider_id = 'p1' ORDER BY day ASC, currency ASC",
+        )
+        .expect("prepare summary query");
+    let rows: Vec<(String, String, f64)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("query summaries")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("collect summaries");
+    assert_eq!(rows.len(), 3, "one summary row per currency and day");
+    assert_eq!(rows[0], ("2026-09-10".to_string(), "CNY".to_string(), 2.0));
+    assert_eq!(rows[1], ("2026-09-10".to_string(), "USD".to_string(), 0.5));
+    assert_eq!(rows[2], ("2026-09-11".to_string(), "USD".to_string(), 0.25));
+
+    clear_usage_clock_for_test();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A synthetic version-2 database carrying the old `(provider_id, day)` summary
+/// primary key upgrades to version 3 inside the migration transaction: every
+/// legacy summary row is preserved verbatim as USD, the one-shot backfill does
+/// not rerun (no double counting), and a later CNY append lands beside it.
+#[test]
+fn usage_database_v2_upgrades_provider_summaries_to_currency_key_without_rebackfill() {
+    set_usage_clock_for_test(super::rfc3339_millis("2026-09-20T10:00:00+08:00"));
+    let dir = make_temp_dir("migration-v2-currency-upgrade");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("ai_gateway_usage.db");
+    create_versioned_usage_db(&path, 2);
+
+    let day_ms = super::rfc3339_millis("2026-09-10T12:00:00+08:00");
+    // A retained detail row that a rerun backfill would double count against.
+    insert_usage_row(
+        &path,
+        &usage_row(day_ms, "alpha", "success", true, Some(0.5), 10, 5),
+    );
+    {
+        let connection = Connection::open(&path).expect("open raw version-2 db");
+        connection
+            .execute_batch(
+                "CREATE TABLE provider_daily_usage (
+                    provider_id TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    provider_name TEXT NOT NULL,
+                    request_count INTEGER NOT NULL DEFAULT 0,
+                    successful_request_count INTEGER NOT NULL DEFAULT 0,
+                    input_tokens INTEGER NOT NULL DEFAULT 0,
+                    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+                    amount REAL NOT NULL DEFAULT 0,
+                    unpriced_count INTEGER NOT NULL DEFAULT 0,
+                    cache_hit_tokens INTEGER NOT NULL DEFAULT 0,
+                    cache_eligible_tokens INTEGER NOT NULL DEFAULT 0,
+                    cache_rate_eligible_count INTEGER NOT NULL DEFAULT 0,
+                    first_request_at_ms INTEGER NOT NULL,
+                    last_request_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY (provider_id, day)
+                );
+                CREATE TABLE provider_usage_metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                INSERT INTO provider_usage_metadata (key, value)
+                    VALUES ('continuity_start_day', '2026-09-01');
+                INSERT INTO provider_daily_usage (
+                    provider_id, day, provider_name, request_count, successful_request_count,
+                    input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens,
+                    amount, unpriced_count, cache_hit_tokens, cache_eligible_tokens,
+                    cache_rate_eligible_count, first_request_at_ms, last_request_at_ms
+                ) VALUES ('alpha', '2026-09-10', 'Alpha Legacy', 3, 2, 30, 4, 2, 8, 44,
+                    1.25, 1, 7, 9, 2, 1000, 2000);",
+            )
+            .expect("seed the version-2 summary schema");
+    }
+
+    let store = UsageLogStore::at(&path);
+    let now = super::rfc3339_millis("2026-09-20T12:00:00+08:00");
+    let history = store
+        .provider_usage_history("alpha", now)
+        .expect("upgraded version-2 history");
+    assert_eq!(raw_user_version(&path), 3, "the marker advances to version 3");
+
+    let before = history
+        .days
+        .iter()
+        .find(|entry| entry.day == "2026-09-10")
+        .and_then(|entry| entry.metrics)
+        .expect("upgraded day metrics");
+    assert_eq!(before.request_count, 3, "the one-shot backfill must not rerun");
+    assert_eq!(before.successful_request_count, 2);
+    assert_eq!(before.input_tokens, 30);
+    assert_eq!(before.cache_read_tokens, 4);
+    assert_eq!(before.cache_write_tokens, 2);
+    assert_eq!(before.output_tokens, 8);
+    assert_eq!(before.total_tokens, 44);
+    assert!((before.amounts.usd - 1.25).abs() < 1e-9, "legacy amount stays USD");
+    assert_eq!(before.amounts.cny, 0.0);
+    assert_eq!(before.unpriced_count, 1);
+    assert_eq!(before.cache_hit_tokens, 7);
+    assert_eq!(before.cache_eligible_tokens, 9);
+    assert_eq!(before.cache_rate_eligible_count, 2);
+    assert!(
+        (before.cache_hit_rate_percent.expect("rate") - (7.0 / 9.0 * 100.0)).abs() < 1e-9
+    );
+
+    // Raw legacy row values are preserved verbatim with currency = USD.
+    {
+        let connection = Connection::open(&path).expect("open upgraded summary table");
+        let row: (String, String, i64, f64) = connection
+            .query_row(
+                "SELECT currency, provider_name, request_count, amount \
+                 FROM provider_daily_usage WHERE provider_id = 'alpha' AND day = '2026-09-10'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("read upgraded legacy row");
+        assert_eq!(row.0, "USD");
+        assert_eq!(row.1, "Alpha Legacy");
+        assert_eq!(row.2, 3);
+        assert!((row.3 - 1.25).abs() < 1e-9);
+    }
+
+    // Appending a CNY row lands beside the preserved USD row.
+    let mut cny = super::sample_record(
+        day_ms + 1_000,
+        "local-raw",
+        "remote-raw",
+        "alpha",
+        "Alpha Legacy",
+        crate::ai_gateway::UsageResult::Success,
+        Some(0.75),
+        super::tokens(2, 0, 0, 1),
+    );
+    cny.currency = Currency::Cny;
+    store.append(&cny, 365).expect("append a CNY row after upgrade");
+
+    let after = store
+        .provider_usage_history("alpha", now)
+        .expect("history after CNY append");
+    let merged = after
+        .days
+        .iter()
+        .find(|entry| entry.day == "2026-09-10")
+        .and_then(|entry| entry.metrics)
+        .expect("merged day metrics");
+    assert_eq!(merged.request_count, 4, "USD summary plus the new CNY summary");
+    assert_eq!(merged.successful_request_count, 3);
+    assert_eq!(merged.input_tokens, 32);
+    assert_eq!(merged.output_tokens, 9);
+    assert_eq!(merged.total_tokens, 47);
+    assert!((merged.amounts.usd - 1.25).abs() < 1e-9, "the legacy USD amount is untouched");
+    assert!((merged.amounts.cny - 0.75).abs() < 1e-9, "the new amount lands in CNY");
+
+    {
+        let connection = Connection::open(&path).expect("open summary table after append");
+        let mut statement = connection
+            .prepare(
+                "SELECT currency, amount FROM provider_daily_usage \
+                 WHERE provider_id = 'alpha' AND day = '2026-09-10' ORDER BY currency ASC",
+            )
+            .expect("prepare summary query");
+        let rows: Vec<(String, f64)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("query summaries")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("collect summaries");
+        assert_eq!(
+            rows,
+            vec![("CNY".to_string(), 0.75), ("USD".to_string(), 1.25)],
+            "USD and CNY rows coexist for the same provider/day"
+        );
+    }
+
+    // Reopening is idempotent: no further migration or double count.
+    let reopened = UsageLogStore::at(&path);
+    assert_eq!(raw_user_version(&path), 3);
+    let reopened_history = reopened
+        .provider_usage_history("alpha", now)
+        .expect("reopened history");
+    assert_eq!(
+        reopened_history
+            .cumulative
+            .expect("cumulative")
+            .request_count,
+        4
+    );
+
+    clear_usage_clock_for_test();
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -41,7 +41,7 @@ function metrics(overrides: Partial<UsageStats> = {}): UsageStats {
     cache_write_tokens: 0,
     output_tokens: 0,
     total_tokens: 0,
-    amount: 0,
+    amounts: { USD: 0, CNY: 0 },
     unpriced_count: 0,
     ...NO_CACHE_ACCOUNTING,
     granularity: "hour",
@@ -106,7 +106,7 @@ describe("UsageStatsPanel", () => {
       return metrics({
         request_count: range === "today" ? 4 : 10,
         total_tokens: range === "today" ? 1000 : 2500,
-        amount: 0.1234,
+        amounts: { USD: 0.1234, CNY: 0 },
       });
     });
 
@@ -148,7 +148,7 @@ describe("UsageStatsPanel", () => {
         throw new Error(`Unhandled command: ${command}`);
       }
       if (args.range === "yesterday") {
-        return metrics({ request_count: 3, total_tokens: 777, amount: 0.5 });
+        return metrics({ request_count: 3, total_tokens: 777, amounts: { USD: 0.5, CNY: 0 } });
       }
       return metrics({ request_count: 1, total_tokens: 111 });
     });
@@ -219,7 +219,7 @@ describe("UsageStatsPanel", () => {
       return metrics({
         request_count: 3,
         unpriced_count: 3,
-        amount: 0,
+        amounts: { USD: 0, CNY: 0 },
         models: [
           {
             local_model: "local-x",
@@ -229,7 +229,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 20,
             total_tokens: 30,
-            amount: 0,
+            amounts: { USD: 0, CNY: 0 },
             unpriced_count: 3,
             ...cacheAccounting({ successful_request_count: 3 }),
             providers: [
@@ -242,7 +242,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 20,
                 total_tokens: 30,
-                amount: 0,
+                amounts: { USD: 0, CNY: 0 },
                 unpriced_count: 3,
                 ...cacheAccounting({ successful_request_count: 3 }),
               },
@@ -302,7 +302,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 100,
             total_tokens: 200,
-            amount: 0,
+            amounts: { USD: 0, CNY: 0 },
             unpriced_count: 3,
             ...cacheAccounting({ successful_request_count: 3 }),
             providers: [
@@ -315,7 +315,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 100,
                 total_tokens: 200,
-                amount: 0,
+                amounts: { USD: 0, CNY: 0 },
                 unpriced_count: 3,
                 ...cacheAccounting({ successful_request_count: 3 }),
               },
@@ -329,7 +329,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 50,
             total_tokens: 100,
-            amount: 0,
+            amounts: { USD: 0, CNY: 0 },
             unpriced_count: 2,
             ...cacheAccounting({ successful_request_count: 2 }),
             providers: [
@@ -342,7 +342,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 50,
                 total_tokens: 100,
-                amount: 0,
+                amounts: { USD: 0, CNY: 0 },
                 unpriced_count: 2,
                 ...cacheAccounting({ successful_request_count: 2 }),
               },
@@ -418,7 +418,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 40,
             total_tokens: 60,
-            amount: 0.5,
+            amounts: { USD: 0.5, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 2 }),
             providers: [
@@ -431,7 +431,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 40,
                 total_tokens: 60,
-                amount: 0.5,
+                amounts: { USD: 0.5, CNY: 0 },
                 unpriced_count: 0,
                 ...cacheAccounting({ successful_request_count: 2 }),
               },
@@ -457,7 +457,7 @@ describe("UsageStatsPanel", () => {
       cache_write_tokens: 0,
       output_tokens: 1,
       total_tokens: 2,
-      amount: 0.01,
+      amounts: { USD: 0.01, CNY: 0 },
       unpriced_count: 0,
       ...cacheAccounting({ successful_request_count: 1 }),
     }));
@@ -493,7 +493,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 1,
             total_tokens: 2,
-            amount: 0.01,
+            amounts: { USD: 0.01, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 1 }),
           },
@@ -505,7 +505,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 1,
             total_tokens: 2,
-            amount: 0.01,
+            amounts: { USD: 0.01, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 1 }),
           },
@@ -585,7 +585,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 20,
             total_tokens: 30,
-            amount: 0.1,
+            amounts: { USD: 0.1, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 2 }),
             providers: [
@@ -598,7 +598,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 20,
                 total_tokens: 30,
-                amount: 0.1,
+                amounts: { USD: 0.1, CNY: 0 },
                 unpriced_count: 0,
                 ...cacheAccounting({ successful_request_count: 2 }),
               },
@@ -612,7 +612,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 20,
             total_tokens: 30,
-            amount: 0.2,
+            amounts: { USD: 0.2, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 2 }),
             providers: [
@@ -625,7 +625,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 20,
                 total_tokens: 30,
-                amount: 0.2,
+                amounts: { USD: 0.2, CNY: 0 },
                 unpriced_count: 0,
                 ...cacheAccounting({ successful_request_count: 2 }),
               },
@@ -660,7 +660,7 @@ describe("UsageStatsPanel", () => {
       return metrics({
         request_count: 50,
         total_tokens: 15_200_000,
-        amount: 1.25,
+        amounts: { USD: 1.25, CNY: 0 },
         buckets: [
           {
             label: "10:00",
@@ -670,7 +670,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 1_000_000,
             total_tokens: 2_500_000,
-            amount: 0.25,
+            amounts: { USD: 0.25, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 10 }),
           },
@@ -684,7 +684,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 100_000_000,
             output_tokens: 800,
             total_tokens: 15_200_000,
-            amount: 1.25,
+            amounts: { USD: 1.25, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 50 }),
             providers: [],
@@ -703,7 +703,9 @@ describe("UsageStatsPanel", () => {
 
     // 时间分布表格
     const bucketTable = screen.getByTestId("ai-gateway-usage-buckets");
-    const bucketRow = within(bucketTable).getByTestId("ai-gateway-usage-bucket-row");
+    const bucketRow = within(bucketTable).getAllByTestId(
+      "ai-gateway-usage-bucket-row",
+    )[0];
     const bucketCells = within(bucketRow).getAllByRole("cell");
     expect(bucketCells[2]).toHaveTextContent("2.5百万");
     expect(bucketCells[2]).toHaveAttribute("title", "2,500,000");
@@ -719,7 +721,7 @@ describe("UsageStatsPanel", () => {
       "Cache read",
       "Output",
       "Token Cache Hit Rate",
-      "Cost ($)",
+      "Cost",
     ]);
 
     const modelRow = within(modelTable).getByTestId("ai-gateway-usage-model-row");
@@ -748,7 +750,7 @@ describe("UsageStatsPanel", () => {
         cache_read_tokens: 100,
         cache_write_tokens: 50,
         output_tokens: 550,
-        amount: 0.05,
+        amounts: { USD: 0.05, CNY: 0 },
         // 后端权威命中率；旧前端公式会算出 100 / (300 + 100) = 25%。
         cache_hit_tokens: 100,
         cache_eligible_tokens: 400,
@@ -791,7 +793,7 @@ describe("UsageStatsPanel", () => {
       return metrics({
         request_count: 5,
         total_tokens: 500,
-        amount: 0.15,
+        amounts: { USD: 0.15, CNY: 0 },
         granularity: "day",
         buckets: [
           {
@@ -802,7 +804,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 50,
             total_tokens: 100,
-            amount: 0.05,
+            amounts: { USD: 0.05, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 2 }),
           },
@@ -814,7 +816,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 200,
             total_tokens: 400,
-            amount: 0.1,
+            amounts: { USD: 0.1, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 3 }),
           },
@@ -838,15 +840,23 @@ describe("UsageStatsPanel", () => {
     const requestsBtn = screen.getByTestId("ai-gateway-trend-view-requests");
     await user.click(requestsBtn);
 
-    // 切换到 Cost 维度
+    // 切换到 Cost 维度：每个桶分别渲染 USD / CNY 柱条，不合并比较
     const costBtn = screen.getByTestId("ai-gateway-trend-view-cost");
     await user.click(costBtn);
-    expect(bars[1]).toHaveClass("bg-emerald-600/70");
+    const costBars = screen.getAllByTestId("ai-gateway-usage-trend-bar");
+    expect(costBars).toHaveLength(4);
+    const usdCostBars = costBars.filter(
+      (bar) => bar.getAttribute("data-currency") === "USD",
+    );
+    expect(usdCostBars).toHaveLength(2);
+    expect(usdCostBars[1]).toHaveClass("bg-emerald-600/70");
 
     // 切回 Tokens 维度
     const tokensBtn = screen.getByTestId("ai-gateway-trend-view-tokens");
     await user.click(tokensBtn);
-    expect(bars[1]).toHaveClass("bg-primary/70");
+    const tokensBars = screen.getAllByTestId("ai-gateway-usage-trend-bar");
+    expect(tokensBars).toHaveLength(2);
+    expect(tokensBars[1]).toHaveClass("bg-primary/70");
   });
 
   it("支持展开和收起时间分布详细明细表格", async () => {
@@ -867,7 +877,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 20,
             total_tokens: 30,
-            amount: 0.01,
+            amounts: { USD: 0.01, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 2 }),
           },
@@ -910,7 +920,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 600,
             total_tokens: 800,
-            amount: 0.4,
+            amounts: { USD: 0.4, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 8 }),
             providers: [
@@ -923,7 +933,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 600,
                 total_tokens: 800,
-                amount: 0.4,
+                amounts: { USD: 0.4, CNY: 0 },
                 unpriced_count: 0,
                 ...cacheAccounting({ successful_request_count: 8 }),
               },
@@ -937,7 +947,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 150,
             total_tokens: 200,
-            amount: 0.1,
+            amounts: { USD: 0.1, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 2 }),
             providers: [],
@@ -973,7 +983,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 50,
             output_tokens: 50,
             total_tokens: 500,
-            amount: 0.25,
+            amounts: { USD: 0.25, CNY: 0 },
             unpriced_count: 0,
             // 旧前端公式会算出 100 / (300 + 100) = 25%，后端权威值为 80%。
             cache_hit_tokens: 400,
@@ -991,7 +1001,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 50,
                 output_tokens: 50,
                 total_tokens: 500,
-                amount: 0.25,
+                amounts: { USD: 0.25, CNY: 0 },
                 unpriced_count: 0,
                 cache_hit_tokens: 400,
                 cache_eligible_tokens: 500,
@@ -1052,7 +1062,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 20,
             total_tokens: 30,
-            amount: 0,
+            amounts: { USD: 0, CNY: 0 },
             unpriced_count: 0,
             successful_request_count: 3,
             cache_hit_tokens: 0,
@@ -1069,7 +1079,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 20,
                 total_tokens: 30,
-                amount: 0,
+                amounts: { USD: 0, CNY: 0 },
                 unpriced_count: 0,
                 successful_request_count: 3,
                 cache_hit_tokens: 0,
@@ -1137,7 +1147,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 0,
             total_tokens: 1000,
-            amount: 0,
+            amounts: { USD: 0, CNY: 0 },
             unpriced_count: 0,
             cache_hit_tokens: 0,
             cache_eligible_tokens: 1000,
@@ -1154,7 +1164,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 0,
                 total_tokens: 1000,
-                amount: 0,
+                amounts: { USD: 0, CNY: 0 },
                 unpriced_count: 0,
                 cache_hit_tokens: 0,
                 cache_eligible_tokens: 1000,
@@ -1203,7 +1213,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 300,
             total_tokens: 1200,
-            amount: 0.6,
+            amounts: { USD: 0.6, CNY: 0 },
             unpriced_count: 0,
             // 模型汇总由后端 token 加权得出 75%；旧公式会得到 300 / (600 + 300) ≈ 33%。
             cache_hit_tokens: 750,
@@ -1221,7 +1231,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 150,
                 total_tokens: 600,
-                amount: 0.3,
+                amounts: { USD: 0.3, CNY: 0 },
                 unpriced_count: 0,
                 // 旧公式会得到 100 / (300 + 100) = 25%；后端为 80%。
                 cache_hit_tokens: 400,
@@ -1239,7 +1249,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 150,
                 total_tokens: 600,
-                amount: 0.3,
+                amounts: { USD: 0.3, CNY: 0 },
                 unpriced_count: 0,
                 // 旧公式会得到 200 / (300 + 200) = 40%；后端为 70%。
                 cache_hit_tokens: 350,
@@ -1329,7 +1339,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 20,
             total_tokens: 30,
-            amount: 0.1,
+            amounts: { USD: 0.1, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 2 }),
             providers: [
@@ -1342,7 +1352,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 20,
                 total_tokens: 30,
-                amount: 0.1,
+                amounts: { USD: 0.1, CNY: 0 },
                 unpriced_count: 0,
                 ...cacheAccounting({ successful_request_count: 2 }),
               },
@@ -1355,7 +1365,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 0,
                 total_tokens: 0,
-                amount: 0,
+                amounts: { USD: 0, CNY: 0 },
                 unpriced_count: 0,
                 ...cacheAccounting(),
               },
@@ -1370,7 +1380,7 @@ describe("UsageStatsPanel", () => {
             cache_write_tokens: 0,
             output_tokens: 1,
             total_tokens: 2,
-            amount: 0,
+            amounts: { USD: 0, CNY: 0 },
             unpriced_count: 0,
             ...cacheAccounting({ successful_request_count: 1 }),
             providers: [
@@ -1383,7 +1393,7 @@ describe("UsageStatsPanel", () => {
                 cache_write_tokens: 0,
                 output_tokens: 1,
                 total_tokens: 2,
-                amount: 0,
+                amounts: { USD: 0, CNY: 0 },
                 unpriced_count: 0,
                 ...cacheAccounting({ successful_request_count: 1 }),
               },
@@ -1465,7 +1475,7 @@ describe("UsageStatsPanel", () => {
         input_tokens: 2_345,
         output_tokens: 3_456,
         cache_read_tokens: 4_567,
-        amount: 12.3456,
+        amounts: { USD: 12.3456, CNY: 0 },
       });
     });
 
@@ -1521,7 +1531,7 @@ describe("UsageStatsPanel", () => {
               cache_write_tokens: 0,
               output_tokens: 1000,
               total_tokens: 2000,
-              amount: 0.05,
+              amounts: { USD: 0.05, CNY: 0 },
               unpriced_count: 0,
               ...cacheAccounting({ successful_request_count: 20 }),
               providers: [
@@ -1534,7 +1544,7 @@ describe("UsageStatsPanel", () => {
                   cache_write_tokens: 0,
                   output_tokens: 1000,
                   total_tokens: 2000,
-                  amount: 0.05,
+                  amounts: { USD: 0.05, CNY: 0 },
                   unpriced_count: 0,
                   ...cacheAccounting({ successful_request_count: 20 }),
                 },
@@ -1548,7 +1558,7 @@ describe("UsageStatsPanel", () => {
               cache_write_tokens: 0,
               output_tokens: 500,
               total_tokens: 1000,
-              amount: 0.03,
+              amounts: { USD: 0.03, CNY: 0 },
               unpriced_count: 0,
               ...cacheAccounting({ successful_request_count: 10 }),
               providers: [
@@ -1561,7 +1571,7 @@ describe("UsageStatsPanel", () => {
                   cache_write_tokens: 0,
                   output_tokens: 500,
                   total_tokens: 1000,
-                  amount: 0.03,
+                  amounts: { USD: 0.03, CNY: 0 },
                   unpriced_count: 0,
                   ...cacheAccounting({ successful_request_count: 10 }),
                 },
@@ -1578,7 +1588,7 @@ describe("UsageStatsPanel", () => {
               cache_write_tokens: 0,
               output_tokens: 1000,
               total_tokens: 2000,
-              amount: 0.05,
+              amounts: { USD: 0.05, CNY: 0 },
               unpriced_count: 0,
               ...cacheAccounting({ successful_request_count: 20 }),
               models: [
@@ -1590,7 +1600,7 @@ describe("UsageStatsPanel", () => {
                   cache_write_tokens: 0,
                   output_tokens: 1000,
                   total_tokens: 2000,
-                  amount: 0.05,
+                  amounts: { USD: 0.05, CNY: 0 },
                   unpriced_count: 0,
                   ...cacheAccounting({ successful_request_count: 20 }),
                 },
@@ -1605,7 +1615,7 @@ describe("UsageStatsPanel", () => {
               cache_write_tokens: 0,
               output_tokens: 500,
               total_tokens: 1000,
-              amount: 0.03,
+              amounts: { USD: 0.03, CNY: 0 },
               unpriced_count: 0,
               ...cacheAccounting({ successful_request_count: 10 }),
               models: [
@@ -1617,7 +1627,7 @@ describe("UsageStatsPanel", () => {
                   cache_write_tokens: 0,
                   output_tokens: 500,
                   total_tokens: 1000,
-                  amount: 0.03,
+                  amounts: { USD: 0.03, CNY: 0 },
                   unpriced_count: 0,
                   ...cacheAccounting({ successful_request_count: 10 }),
                 },
@@ -1709,7 +1719,7 @@ describe("UsageStatsPanel", () => {
               cache_write_tokens: 0,
               output_tokens: 500,
               total_tokens: 1000,
-              amount: 0.02,
+              amounts: { USD: 0.02, CNY: 0 },
               unpriced_count: 0,
               ...cacheAccounting({ successful_request_count: 10 }),
               providers: [
@@ -1722,7 +1732,7 @@ describe("UsageStatsPanel", () => {
                   cache_write_tokens: 0,
                   output_tokens: 500,
                   total_tokens: 1000,
-                  amount: 0.02,
+                  amounts: { USD: 0.02, CNY: 0 },
                   unpriced_count: 0,
                   ...cacheAccounting({ successful_request_count: 10 }),
                 },
@@ -1767,7 +1777,7 @@ describe("UsageStatsPanel", () => {
       "缓存（读）",
       "输出",
       "Token 缓存命中率",
-      "花费（$）",
+      "花费",
     ]);
 
     const providerRow = within(providerTable).getByTestId("ai-gateway-usage-provider-dim-row");
@@ -1786,3 +1796,182 @@ describe("UsageStatsPanel", () => {
 });
 
 
+
+describe("UsageStatsPanel 多币种", () => {
+  beforeEach(async () => {
+    resetTauriMocks();
+    await i18n.changeLanguage("en");
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("总额、分桶、模型与服务商行并排展示 USD/CNY，花费趋势与峰值分币种处理", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "ai_gateway_usage_stats") {
+        throw new Error(`Unhandled command: ${command}`);
+      }
+      return metrics({
+        request_count: 4,
+        total_tokens: 200,
+        amounts: { USD: 1.2345, CNY: 5.6789 },
+        granularity: "day",
+        buckets: [
+          {
+            label: "2026-09-19",
+            request_count: 2,
+            input_tokens: 50,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            output_tokens: 50,
+            total_tokens: 100,
+            amounts: { USD: 2, CNY: 1 },
+            unpriced_count: 0,
+            ...cacheAccounting({ successful_request_count: 2 }),
+          },
+          {
+            label: "2026-09-20",
+            request_count: 2,
+            input_tokens: 50,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            output_tokens: 50,
+            total_tokens: 100,
+            amounts: { USD: 0.5, CNY: 10 },
+            unpriced_count: 0,
+            ...cacheAccounting({ successful_request_count: 2 }),
+          },
+        ],
+        models: [
+          {
+            local_model: "model-a",
+            request_count: 2,
+            input_tokens: 50,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            output_tokens: 50,
+            total_tokens: 100,
+            amounts: { USD: 1.2, CNY: 0 },
+            unpriced_count: 0,
+            ...cacheAccounting({ successful_request_count: 2 }),
+            providers: [
+              {
+                provider_id: "p1",
+                provider_name: "Provider One",
+                request_count: 2,
+                input_tokens: 50,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 50,
+                total_tokens: 100,
+                amounts: { USD: 1.2, CNY: 0 },
+                unpriced_count: 0,
+                ...cacheAccounting({ successful_request_count: 2 }),
+              },
+            ],
+          },
+          {
+            local_model: "model-b",
+            request_count: 2,
+            input_tokens: 50,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            output_tokens: 50,
+            total_tokens: 100,
+            amounts: { USD: 0, CNY: 5.6 },
+            unpriced_count: 0,
+            ...cacheAccounting({ successful_request_count: 2 }),
+            providers: [
+              {
+                provider_id: "p1",
+                provider_name: "Provider One",
+                request_count: 2,
+                input_tokens: 50,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 50,
+                total_tokens: 100,
+                amounts: { USD: 0, CNY: 5.6 },
+                unpriced_count: 0,
+                ...cacheAccounting({ successful_request_count: 2 }),
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    renderWithProviders(
+      <UsageStatsPanel
+        providers={[
+          {
+            id: "p1",
+            name: "Provider One",
+            base_url: "https://example.com",
+            default_model: null,
+            mappings: [],
+            enabled: true,
+          },
+        ]}
+      />,
+    );
+
+    expect(await screen.findByTestId("ai-gateway-usage-card-cost")).toHaveTextContent(
+      "$1.2345 · ¥5.6789",
+    );
+
+    const bucketTable = screen.getByTestId("ai-gateway-usage-buckets");
+    const bucketRow = within(bucketTable).getAllByTestId(
+      "ai-gateway-usage-bucket-row",
+    )[0];
+    const bucketCells = within(bucketRow).getAllByRole("cell");
+    expect(bucketCells[bucketCells.length - 1]).toHaveTextContent(
+      "$2.0000 · ¥1.0000",
+    );
+
+    const modelTable = screen.getByTestId("ai-gateway-usage-models");
+    const modelRows = within(modelTable).getAllByTestId(
+      "ai-gateway-usage-model-row",
+    );
+    const lastCell = (row: HTMLElement) =>
+      within(row).getAllByRole("cell").slice(-1)[0];
+    expect(lastCell(modelRows[0])).toHaveTextContent("$1.2000");
+    expect(lastCell(modelRows[1])).toHaveTextContent("¥5.6000");
+
+    await user.click(screen.getByTestId("ai-gateway-trend-view-cost"));
+    const bars = screen.getAllByTestId("ai-gateway-usage-trend-bar");
+    expect(bars).toHaveLength(4);
+    const firstDayUsd = bars.find(
+      (bar) =>
+        bar.getAttribute("data-currency") === "USD" &&
+        bar.getAttribute("aria-label")?.startsWith("2026-09-19"),
+    );
+    expect(firstDayUsd).toBeTruthy();
+    expect(firstDayUsd!.getAttribute("aria-label")).toContain("$2.0000");
+    expect(firstDayUsd!.getAttribute("title")).toContain("$2.0000 · ¥1.0000");
+    const secondDayCny = bars.find(
+      (bar) =>
+        bar.getAttribute("data-currency") === "CNY" &&
+        bar.getAttribute("aria-label")?.startsWith("2026-09-20"),
+    );
+    expect(secondDayCny).toBeTruthy();
+    expect(secondDayCny!.getAttribute("aria-label")).toContain("¥10.0000");
+
+    const peakBadge = screen.getByTestId("ai-gateway-usage-peak-badge");
+    expect(peakBadge).toHaveTextContent("USD 2026-09-19 $2.0000");
+    expect(peakBadge).toHaveTextContent("CNY 2026-09-20 ¥10.0000");
+
+    await user.click(screen.getByTestId("ai-gateway-usage-dimension-provider"));
+    const providerTable = await screen.findByTestId(
+      "ai-gateway-usage-providers-table",
+    );
+    const providerRow = within(providerTable).getByTestId(
+      "ai-gateway-usage-provider-dim-row",
+    );
+    const providerCells = within(providerRow).getAllByRole("cell");
+    expect(providerCells[providerCells.length - 1]).toHaveTextContent(
+      "$1.2000 · ¥5.6000",
+    );
+  });
+});

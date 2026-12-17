@@ -1,7 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { Layers, Moon, Plus, Trash2 } from "lucide-react";
 import {
+  CURRENCIES,
   GATEWAY_WEEKDAY_ORDER,
+  currencyCode,
   gatewayWeekdayTranslationKey,
   normalizeDraftDays,
   type GatewayPriceDraft,
@@ -92,6 +94,7 @@ export function MappingPriceEditor({
   onChange,
 }: MappingPriceEditorProps) {
   const { t } = useTranslation();
+  const currency = currencyCode(draft.currency);
 
   const updateOffPeak = (
     windowIndex: number,
@@ -122,11 +125,46 @@ export function MappingPriceEditor({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold text-foreground">
-          {t("aiGatewayMappingPrice", "Price (USD / million tokens)")}
+          {t("aiGatewayMappingPrice", {
+            currency,
+            defaultValue: "Price ({{currency}} / million tokens)",
+          })}
         </span>
-        <span className="text-[10px] text-muted-foreground">
-          {t("aiGatewayPricePerMillion", "USD / million tokens")}
-        </span>
+        <div className="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label={t("aiGatewayPriceCurrency", "Price currency")}
+            className="inline-flex items-center rounded-md border border-border bg-background p-0.5 text-[10px] font-medium"
+          >
+            {CURRENCIES.map((option) => {
+              const selected = draft.currency === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  data-testid={`ai-gateway-price-${index}-currency-${option.toLowerCase()}`}
+                  aria-pressed={selected}
+                  onClick={() => {
+                    if (!selected) onChange({ currency: option });
+                  }}
+                  className={`inline-flex h-5 min-w-[2.25rem] items-center justify-center rounded px-1.5 transition ${
+                    selected
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  {option}
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-[10px] text-muted-foreground">
+            {t("aiGatewayPricePerMillion", {
+              currency,
+              defaultValue: "{{currency}} / million tokens",
+            })}
+          </span>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -256,7 +294,10 @@ export function MappingPriceEditor({
 
               <div>
                 <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
-                  {t("aiGatewayOffPeakRates", "Off-peak rates ($/1M tokens)")}
+                  {t("aiGatewayOffPeakRates", {
+                    currency,
+                    defaultValue: "Off-peak rates ({{currency}}/1M tokens)",
+                  })}
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {TIERS.map((tier) => (
@@ -431,7 +472,10 @@ export function MappingPriceEditor({
 
               <div>
                 <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
-                  {t("aiGatewayContextTierRates", "Tier rates ($/1M tokens)")}
+                  {t("aiGatewayContextTierRates", {
+                    currency,
+                    defaultValue: "Tier rates ({{currency}} / million tokens)",
+                  })}
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {TIERS.map((sub) => (

@@ -454,6 +454,88 @@ describe("ProviderTemplateEditDialog", () => {
     expect(saved.icon).toBeNull();
   });
 
+  it("preserves currency and context tiers when editing and saving a template model", async () => {
+    const { onSave } = renderDialog({
+      template: {
+        ...baseTemplate,
+        models: [
+          {
+            upstream_model: "cny-model",
+            enabled: true,
+            currency: "CNY",
+            input: 2,
+            cache_read: 0.5,
+            cache_write: 1,
+            output: 8,
+            off_peaks: [
+              {
+                start_time: "00:30",
+                end_time: "08:30",
+                input: 1,
+                cache_read: 0.25,
+                cache_write: 0.5,
+                output: 4,
+              },
+            ],
+            context_tiers: [
+              {
+                max_context: 100000,
+                input: 2,
+                cache_read: 0.5,
+                cache_write: 1,
+                output: 8,
+              },
+              {
+                max_context: null,
+                input: 4,
+                cache_read: 1,
+                cache_write: 2,
+                output: 16,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    fireEvent.change(screen.getByTestId("template-edit-name"), {
+      target: { value: "Renamed CNY Template" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("template-edit-save-btn"));
+    });
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const saved = onSave.mock.calls[0][0] as GatewayProviderTemplate;
+    expect(saved.models).toHaveLength(1);
+    expect(saved.models[0]).toMatchObject({
+      upstream_model: "cny-model",
+      currency: "CNY",
+      input: 2,
+      cache_read: 0.5,
+      cache_write: 1,
+      output: 8,
+    });
+    expect(saved.models[0].context_tiers).toEqual([
+      {
+        max_context: 100000,
+        input: 2,
+        cache_read: 0.5,
+        cache_write: 1,
+        output: 8,
+      },
+      {
+        max_context: null,
+        input: 4,
+        cache_read: 1,
+        cache_write: 2,
+        output: 16,
+      },
+    ]);
+    expect(saved.models[0].off_peaks).toHaveLength(1);
+  });
+
   it("round-trips transport_strategy without exposing a transport control", async () => {
     const { onSave } = renderDialog({
       template: { ...baseTemplate, transport_strategy: "opencode_zen_sidecar" } as GatewayProviderTemplate,

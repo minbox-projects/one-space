@@ -39,6 +39,7 @@ import {
   formatCacheTokensK,
   formatGatewayDuration,
   getGatewayDurationColorClass,
+  formatCurrencyAmounts,
   formatUsageAmount,
   formatUsageCurrency,
   formatUsageGroupLabel,
@@ -412,7 +413,7 @@ function metrics(overrides: Partial<UsageMetrics> = {}): UsageMetrics {
     cache_write_tokens: 0,
     output_tokens: 0,
     total_tokens: 0,
-    amount: 0,
+    amounts: { USD: 0, CNY: 0 },
     unpriced_count: 0,
     cache_hit_tokens: 0,
     cache_eligible_tokens: 0,
@@ -468,11 +469,34 @@ describe("金额格式化与未定价判定", () => {
     expect(formatUsageAmount(undefined)).toBe("—");
   });
 
-  it("金额带美元货币单位格式化", () => {
+  it("金额按币种符号格式化，缺省为美元", () => {
     expect(formatUsageCurrency(1.234567)).toBe("$1.2346");
     expect(formatUsageCurrency(0)).toBe("$0.0000");
     expect(formatUsageCurrency(null)).toBe("—");
     expect(formatUsageCurrency(undefined)).toBe("—");
+    expect(formatUsageCurrency(1.234567, "CNY")).toBe("¥1.2346");
+    expect(formatUsageCurrency(0, "CNY")).toBe("¥0.0000");
+    expect(formatUsageCurrency(null, "CNY")).toBe("—");
+  });
+
+  it("并排格式化多币种金额且从不换算或合并", () => {
+    expect(formatCurrencyAmounts(null)).toBe("—");
+    expect(formatCurrencyAmounts(undefined)).toBe("—");
+    expect(formatCurrencyAmounts({ USD: 0, CNY: 0 })).toBe("0.0000");
+    expect(
+      formatCurrencyAmounts({ USD: 0, CNY: 0 }, { trimTrailingZeros: true }),
+    ).toBe("0");
+    expect(formatCurrencyAmounts({ USD: 1.2345, CNY: 0 })).toBe("$1.2345");
+    expect(formatCurrencyAmounts({ USD: 0, CNY: 5.6789 })).toBe("¥5.6789");
+    expect(formatCurrencyAmounts({ USD: 1.2345, CNY: 5.6789 })).toBe(
+      "$1.2345 · ¥5.6789",
+    );
+    expect(
+      formatCurrencyAmounts(
+        { USD: 1.5, CNY: 10 },
+        { trimTrailingZeros: true },
+      ),
+    ).toBe("$1.5 · ¥10");
   });
 
   it("全部请求未定价时判定为未定价行", () => {
@@ -490,17 +514,30 @@ describe("金额格式化与未定价判定", () => {
     ).toBe(false);
   });
 
-  it("未定价行展示破折号，部分定价行展示金额", () => {
+  it("未定价行展示破折号，部分定价行展示多币种金额", () => {
     expect(
       formatUsageRowAmount(
-        metrics({ request_count: 2, unpriced_count: 2, amount: 0 }),
+        metrics({
+          request_count: 2,
+          unpriced_count: 2,
+          amounts: { USD: 0, CNY: 0 },
+        }),
       ),
     ).toBe("—");
     expect(
       formatUsageRowAmount(
-        metrics({ request_count: 2, unpriced_count: 1, amount: 0.5 }),
+        metrics({
+          request_count: 2,
+          unpriced_count: 1,
+          amounts: { USD: 0.5, CNY: 0 },
+        }),
       ),
-    ).toBe("0.5000");
+    ).toBe("$0.5000");
+    expect(
+      formatUsageRowAmount(
+        metrics({ amounts: { USD: 1.2345, CNY: 5.6789 } }),
+      ),
+    ).toBe("$1.2345 · ¥5.6789");
   });
 });
 
@@ -1730,6 +1767,7 @@ function priceDraft(
   return {
     id: "draft-1",
     upstream_model: "model-a",
+    currency: "USD",
     input: "",
     cache_read: "",
     cache_write: "",
@@ -1910,6 +1948,7 @@ describe("aiGateway provider price helpers", () => {
     expect(isPriceDraftPriced(partial)).toBe(true);
     expect(draftToPriceRow(partial)).toEqual({
       upstream_model: "model-a",
+      currency: "USD",
       input: 0,
       cache_read: 0,
       cache_write: 0,
@@ -1925,6 +1964,7 @@ describe("aiGateway provider price helpers", () => {
     expect(isPriceDraftPriced(zeros)).toBe(true);
     expect(draftToPriceRow(zeros)).toEqual({
       upstream_model: "model-a",
+      currency: "USD",
       input: 0,
       cache_read: 0,
       cache_write: 0,
@@ -1934,6 +1974,32 @@ describe("aiGateway provider price helpers", () => {
     const blankModel = priceDraft({ upstream_model: "   ", output: "3" });
     expect(isPriceDraftPriced(blankModel)).toBe(true);
     expect(draftToPriceRow(blankModel)).toBeNull();
+  });
+
+  it("price_draft_currency_defaults_to_usd_and_roundtrips_cny", () => {
+    const legacyRow = modelPrice({ upstream_model: "model-a", output: 3 });
+    expect(priceRowToDraft(legacyRow, "model-a", "row-1").currency).toBe("USD");
+
+    const cnyRow = modelPrice({
+      upstream_model: "model-a",
+      currency: "CNY",
+      input: 7,
+      output: 14,
+    });
+    const draft = priceRowToDraft(cnyRow, "model-a", "row-2");
+    expect(draft.currency).toBe("CNY");
+
+    const roundtrip = draftToPriceRow(draft);
+    expect(roundtrip).not.toBeNull();
+    expect(roundtrip!.currency).toBe("CNY");
+    expect(roundtrip!.input).toBe(7);
+    expect(roundtrip!.output).toBe(14);
+
+    const switched = draftToPriceRow({ ...draft, currency: "USD" });
+    expect(switched!.currency).toBe("USD");
+
+    const blankDraft = priceRowToDraft(null, "model-x", "row-9");
+    expect(blankDraft.currency).toBe("USD");
   });
 
   it("draft_to_price_row_writes_off_peak_only_when_enabled_with_windows", () => {

@@ -7,7 +7,7 @@
 //! absolute wall-time threshold.
 
 use crate::ai_gateway::{
-    reset_usage_log_write_stats, usage_log_write_stats, UsageLogRecord, UsageLogStore,
+    reset_usage_log_write_stats, usage_log_write_stats, Currency, UsageLogRecord, UsageLogStore,
     UsageLogWriteStats, UsageResult,
 };
 use std::fs;
@@ -55,6 +55,7 @@ fn attempt_record(request: usize, attempt: usize, base_ms: i64) -> UsageLogRecor
         output_tokens: 5,
         total_tokens: 15,
         amount: Some(0.001),
+        currency: Currency::Usd,
         cost_breakdown: None,
         duration_ms: 5,
         error_message: None,

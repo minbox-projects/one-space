@@ -2,8 +2,8 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import type { TFunction } from "i18next";
 import {
-  formatUsageAmount,
   formatUsageCurrency,
+  normalizeCurrency,
   type UsageLogRecord,
 } from "@/lib/aiGateway";
 import { formatCostRate } from "./formatting";
@@ -20,28 +20,29 @@ export function CostDetail({
   const detailRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const breakdown = item.amount == null ? null : item.cost_breakdown;
+  const currency = normalizeCurrency(item.currency);
 
   const rows = [
     {
       label: t("aiGatewayLogsTokensInput", "Input"),
-      cost: formatUsageCurrency(breakdown?.input_cost),
-      rate: formatCostRate(breakdown?.input_price),
+      cost: formatUsageCurrency(breakdown?.input_cost, currency),
+      rate: formatCostRate(breakdown?.input_price, currency),
     },
     {
       label: t("aiGatewayLogsTokensOutput", "Output"),
-      cost: formatUsageCurrency(breakdown?.output_cost),
-      rate: formatCostRate(breakdown?.output_price),
+      cost: formatUsageCurrency(breakdown?.output_cost, currency),
+      rate: formatCostRate(breakdown?.output_price, currency),
     },
     {
       label: t("aiGatewayLogsTokensCacheRead", "Cache read"),
-      cost: formatUsageCurrency(breakdown?.cache_read_cost),
-      rate: formatCostRate(breakdown?.cache_read_price),
+      cost: formatUsageCurrency(breakdown?.cache_read_cost, currency),
+      rate: formatCostRate(breakdown?.cache_read_price, currency),
     },
     ...(item.cache_write_tokens > 0
       ? [{
           label: t("aiGatewayLogsTokensCacheWrite", "Cache write"),
-          cost: formatUsageCurrency(breakdown?.cache_write_cost),
-          rate: formatCostRate(breakdown?.cache_write_price),
+          cost: formatUsageCurrency(breakdown?.cache_write_cost, currency),
+          rate: formatCostRate(breakdown?.cache_write_price, currency),
         }]
       : []),
   ];
@@ -82,7 +83,7 @@ export function CostDetail({
         if (event.key === "Escape") setOpen(false);
       }}
     >
-      <span>{item.amount === null ? "—" : formatUsageAmount(item.amount)}</span>
+      <span>{formatUsageCurrency(item.amount, currency)}</span>
       <button
         ref={triggerRef}
         type="button"
@@ -115,7 +116,12 @@ export function CostDetail({
           </div>
         ) : null}
         <div className="space-y-0.5 pt-0.5 text-[11px]">
-          <div className="text-muted-foreground">{t("aiGatewayLogsCostFees", "Fees (USD)")}</div>
+          <div className="text-muted-foreground">
+            {t("aiGatewayLogsCostFees", {
+              currency,
+              defaultValue: `Fees (${currency})`,
+            })}
+          </div>
           <dl className="space-y-0.5">
             {rows.map((row) => (
               <div className="flex items-center justify-between gap-3" key={row.label}>
@@ -126,13 +132,18 @@ export function CostDetail({
           </dl>
           <div className="flex items-center justify-between gap-4 font-semibold">
             <span>{t("aiGatewayLogsCostDetailTotal", "Total fee")}</span>
-            <span className="font-mono">{formatUsageCurrency(item.amount)}</span>
+            <span className="font-mono">
+              {formatUsageCurrency(item.amount, currency)}
+            </span>
           </div>
         </div>
         <div className="border-t pt-1 text-[11px]">
           <div className="text-muted-foreground">{t("aiGatewayLogsCostUnitRates", "Unit rates")}</div>
           <div className="mb-1 text-[10px] text-muted-foreground">
-            {t("aiGatewayPricePerMillion", "USD / million tokens")}
+            {t("aiGatewayPricePerMillion", {
+              currency,
+              defaultValue: `${currency} / million tokens`,
+            })}
           </div>
           <dl className="space-y-0.5">
             {rows.map((row) => (
